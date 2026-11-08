@@ -47,12 +47,14 @@ describe('rules', () => {
 })
 
 describe('naverSlotsToClose', () => {
-  it('예약 시간(+정리 10분)과 겹치는 칸 + 50분 시술로도 겹치는 앞 칸', () => {
-    expect(naverSlotsToClose('2026-11-03', '13:00', 80)).toEqual(['12:30', '13:00', '13:30', '14:00'])
+  it('정각 칸 중 예약 시간(+정리 10분)과 겹치는 칸 + 50분 시술로도 겹치는 앞 칸', () => {
+    expect(naverSlotsToClose('2026-11-03', '13:00', 80)).toEqual(['13:00', '14:00'])
+    expect(naverSlotsToClose('2026-11-03', '14:30', 80)).toEqual(['14:00', '15:00'])
+    expect(naverSlotsToClose('2026-11-03', '13:00', 50)).toEqual(['13:00'])
   })
-  it('영업 시작 전 칸은 제외, 마감·휴무 반영', () => {
-    expect(naverSlotsToClose('2026-11-03', '10:00', 50)).toEqual(['10:00', '10:30'])
-    expect(naverSlotsToClose('2026-11-07', '16:00', 120)).toEqual(['15:30', '16:00', '16:30'])
+  it('마지막 칸은 평일 19시 · 토 16시, 휴무일은 없음', () => {
+    expect(naverSlotsToClose('2026-11-03', '19:30', 60)).toEqual(['19:00'])
+    expect(naverSlotsToClose('2026-11-07', '15:30', 120)).toEqual(['15:00', '16:00'])
     expect(naverSlotsToClose('2026-11-08', '10:00', 60)).toEqual([])
   })
 })

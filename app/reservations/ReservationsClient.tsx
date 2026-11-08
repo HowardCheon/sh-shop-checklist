@@ -25,7 +25,7 @@ interface Reservation {
   end_at: string
   price: number | null
   status: 'scheduled' | 'completed' | 'cancelled'
-  source?: 'admin' | 'external'
+  source?: 'admin' | 'external' | 'naver'
   price_type?: 'member' | 'regular' | null
   customer?: { prepaid_cash: number; prepaid_bonus: number; customer_no?: number } | null
   product?: { price: number; member_price: number | null } | null
@@ -346,7 +346,7 @@ function ReservationDetail({ res, onClose, onStatusChange, onEdit, onComplete, o
         </div>
         <div className="space-y-2 mb-4">
           <Row label="날짜/시간" value={`${kstDate(res.start_at)} ${fmtTime(res.start_at)} ~ ${fmtTime(res.end_at)}`} />
-          <Row label="접수" value={res.source === 'external' ? '외부 예약' : '매장 등록'} />
+          <Row label="접수" value={res.source === 'external' ? '외부 예약' : res.source === 'naver' ? '네이버 예약' : '매장 등록'} />
           <Row label="회원" value={isMember(res) ? `🌸 회원 (선불 잔액 ${fmtPrice(prepaidOf(res))})` : res.customer_id ? '비회원' : '비회원 (고객 미연결)'} />
           {res.trial && <Row label="첫체험" value={`🎁 ${res.trial.label}${res.trial.expired ? ' (기간 만료)' : ''}${res.trial.unpaid && res.trial.label !== '첫체험 미결제' ? ' · 미결제' : ''}`} />}
           {res.price_type && <Row label="예약 시" value={res.price_type === 'member' ? '회원가로 예약' : '비회원가로 예약'} />}
@@ -717,6 +717,7 @@ export default function ReservationsClient({ initialReservations, initialDate, o
                         {!off && <TrialBadge r={r} />}
                         <SmsBadges r={r} />
                         {r.source === 'external' && <span className="text-[10px] font-700 px-2 py-0.5 rounded-full bg-sky-50 text-sky-600 whitespace-nowrap">외부예약</span>}
+                        {r.source === 'naver' && <span className="text-[10px] font-700 px-2 py-0.5 rounded-full bg-green-50 text-green-600 whitespace-nowrap">네이버</span>}
                       </div>
                       {r.product_name && <p className={`text-xs mt-0.5 ${off ? 'text-gray-400 line-through' : 'text-gray-500'}`}>{r.product_name}</p>}
                       {(() => { const c = effectivePrice(r).changed; return c && <p className="mt-1"><ChangeLabel changed={c} /></p> })()}
