@@ -29,12 +29,13 @@ const fmtStart = (iso: string) => {
   const [, m, d] = date.split('-').map(Number)
   return `${m}/${d}(${WEEKDAYS[dayOfWeek(date)]}) ${time}`
 }
-/** 기록 문구 속 ISO 시각(2026-11-23T02:30:00.000Z)을 11/23 11:30 로, 상태 코드를 한글로 */
+/** 기록 문구 속 ISO 시각(2026-11-23T02:30:00.000Z)을 11/23 11:30 로, 상태 코드·null 을 한글로 */
 const ISO_RE = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})/g
 const STATUS_KO: Record<string, string> = { scheduled: '예약', completed: '완료', cancelled: '취소' }
 const prettify = (text: string) => text
   .replace(ISO_RE, iso => { const { date, time } = isoToKst(iso); const [, m, d] = date.split('-').map(Number); return `${m}/${d} ${time}` })
   .replace(/상태 변경 → (\w+)/g, (_, s: string) => `상태 변경 → ${STATUS_KO[s] ?? s}`)
+  .replace(/\bnull\b/g, '미지정')
   .replace(/,\s*$/, '')
 
 /* ── 관리자 > 예약 이력: 홈페이지·관리자·네이버 예약 처리 기록, 최신순 30건씩 ── */
