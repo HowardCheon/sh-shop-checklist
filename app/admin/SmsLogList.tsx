@@ -4,33 +4,29 @@ import { useState } from 'react'
 import Link from 'next/link'
 import { isoToKst } from '@/lib/booking/time'
 import type { SmsLog } from '@/lib/sms-log'
+import { DayGroups, MoreButton, timeOfIso, usePagedLog } from './paged-log'
 
 const KIND_LABEL = { confirm: '확정', remind: '전일 안내', location: '위치 안내' } as const
 
-const fmtAt = (iso: string) => {
-  const { date, time } = isoToKst(iso)
-  const [, m, d] = date.split('-').map(Number)
-  return `${m}/${d} ${time}`
-}
 const fmtPhone = (p: string) => (p.length === 11 ? `${p.slice(0, 3)}-${p.slice(3, 7)}-${p.slice(7)}` : p)
 
-/* ── 관리자 > 보낸 문자: 최근 100건, 인증번호 제외 ── */
-export default function SmsLogList({ logs }: { logs: SmsLog[] }) {
+/* ── 관리자 > 보낸 문자: 최신순 30건씩 [더 보기], 날짜별 묶음, 인증번호 제외 ── */
+export default function SmsLogList({ initial }: { initial: SmsLog[] }) {
   const [open, setOpen] = useState<number | null>(null)
+  const { items: logs, hasMore, loading, error, more } = usePagedLog('/api/admin/sms-logs', initial)
   const failed = logs.filter(l => l.status === 'failed').length
 
   return (
     <div>
         <div className="flex items-baseline justify-between mb-2">
           <h2 className="font-serif text-base font-extrabold text-brand-700">보낸 문자</h2>
-          <p className="text-[11px] text-gray-400">최근 {logs.length}건 · 인증번호 제외{failed ? ` · 실패 ${failed}건` : ''}</p>
+          <p className="text-[11px] text-gray-400">{logs.length}건 표시 · 인증번호 제외{failed ? ` · 실패 ${failed}건` : ''}</p>
         </div>
 
         {logs.length === 0 ? (
           <p className="text-sm text-gray-400 text-center py-10">보낸 문자가 없습니다</p>
         ) : (
-          <ul className="space-y-1.5">
-            {logs.map(l => {
+          <DayGroups items={logs} at={l => l.created_at} render={l => {
               const expanded = open === l.id
               return (
                 <li key={l.id} className={`rounded-xl border px-3 py-2 ${l.status === 'failed' ? 'border-red-200 bg-red-50/50' : 'border-brand-100 bg-white/85'}`}>
@@ -39,7 +35,7 @@ export default function SmsLogList({ logs }: { logs: SmsLog[] }) {
                     onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(expanded ? null : l.id) } }}
                     className="w-full text-left cursor-pointer select-text">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="text-[11px] text-gray-400 shrink-0">{fmtAt(l.created_at)}</span>
+                      <span className="text-[11px] text-gray-400 shrink-0">{timeOfIso(l.created_at)}</span>
                       <span className={`text-[10px] font-700 px-2 py-0.5 rounded-full shrink-0 ${l.kind === 'confirm' ? 'bg-brand-50 text-brand-600' : l.kind === 'remind' ? 'bg-amber-50 text-amber-700' : 'bg-sky-50 text-sky-700'}`}>{KIND_LABEL[l.kind]}</span>
                       <span className="text-sm font-600 text-gray-800">{l.customer_name ?? '-'}</span>
                       <span className="text-[11px] text-gray-400">{fmtPhone(l.phone)}</span>
@@ -58,9 +54,9 @@ export default function SmsLogList({ logs }: { logs: SmsLog[] }) {
                   )}
                 </li>
               )
-            })}
-          </ul>
+            }} />
         )}
+        <MoreButton hasMore={hasMore} loading={loading} error={error} count={logs.length} onMore={() => more()} />
     </div>
   )
 }

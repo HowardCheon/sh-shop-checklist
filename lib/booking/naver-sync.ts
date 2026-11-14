@@ -124,7 +124,7 @@ async function overlapping(startIso: string, blockEndIso: string, excludeId?: nu
 }
 
 async function history(reservationId: number, customerId: number | null, action: 'created' | 'updated' | 'cancelled', description: string) {
-  const tasks = [supabase.from('sh_shop_reservation_history').insert({ reservation_id: reservationId, action, description })]
+  const tasks = [supabase.from('sh_shop_reservation_history').insert({ reservation_id: reservationId, action, actor: 'naver', description })]
   if (customerId) {
     tasks.push(supabase.from('sh_shop_customer_history').insert({
       customer_id: customerId, reservation_id: reservationId, action: `reservation_${action}`, actor: 'external', description,

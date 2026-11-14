@@ -3,6 +3,7 @@ import { supabase } from '@/lib/supabase'
 import { blockTimes, findClosedOverlap, findConflict, linkCustomer, recordCustomerHistory } from '@/lib/booking/admin'
 import { voidReservationPayments, adjustPayment, paymentErrorResponse, type PaymentMethod } from '@/lib/payments'
 import { cancelReservationTrialUses, withTrial } from '@/lib/trial'
+import { isoToKst } from '@/lib/booking/time'
 
 const METHODS: PaymentMethod[] = ['card', 'cash', 'transfer']
 
@@ -144,6 +145,13 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
   const { error } = await supabase.from('sh_shop_reservations').delete().eq('id', id)
   if (error) return NextResponse.json({ error: '삭제 실패' }, { status: 500 })
   if (existing) {
+    // 예약 이력은 삭제 후에도 남도록(reservation_id 는 null) 고객·시술·시각을 문구에 담아 기록
+    const { date, time } = isoToKst(existing.start_at)
+    await supabase.from('sh_shop_reservation_history').insert({
+      action: 'deleted',
+      description: `예약 삭제: ${existing.customer_name} ${date} ${time} ${existing.product_name ?? ''}`.trim(),
+      old_value: existing,
+    })
     await recordCustomerHistory(existing.customer_id, {
       action: 'reservation_deleted',
       description: `매장 삭제: ${existing.product_name ?? ''} ${existing.start_at}`,

@@ -178,6 +178,7 @@ export async function recordHistory(params: {
     supabase.from('sh_shop_reservation_history').insert({
       reservation_id: reservationId,
       action,
+      actor: actor === 'external' ? 'customer' : 'admin', // 예약 이력 주체: 홈페이지 고객 / 관리자
       description,
       old_value: oldValue ?? null,
       new_value: newValue ?? null,

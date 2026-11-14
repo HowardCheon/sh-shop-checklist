@@ -23,9 +23,11 @@ export async function recordSmsLog(r: { kind: 'confirm' | 'remind' | 'location';
   if (error) console.error('문자 발송 기록 실패', error)
 }
 
-/** 최근 발송 기록 (최신순, created_at 역순 인덱스 사용) */
-export async function listSmsLogs(limit = 100): Promise<SmsLog[]> {
-  const { data, error } = await supabase.from('sh_shop_sms_logs').select('*, reservation:sh_shop_reservations(start_at)').order('created_at', { ascending: false }).limit(limit)
+/** 최근 발송 기록 한 페이지 (최신순) — before(id)보다 오래된 것만. PK 역순 커서라 기록이 많아져도 앞쪽만 읽음 */
+export async function listSmsLogs(limit = 30, before?: number | null): Promise<SmsLog[]> {
+  let q = supabase.from('sh_shop_sms_logs').select('*, reservation:sh_shop_reservations(start_at)').order('id', { ascending: false }).limit(limit)
+  if (before) q = q.lt('id', before)
+  const { data, error } = await q
   if (error) throw error
   return (data ?? []) as SmsLog[]
 }

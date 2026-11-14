@@ -3,16 +3,21 @@
 import Link from 'next/link'
 import BrandHeader, { PageTitle } from '@/components/BrandHeader'
 import type { SmsLog } from '@/lib/sms-log'
+import type { ReservationLog } from '@/lib/reservation-log'
 import LedgerView from './LedgerView'
 import SmsLogList from './SmsLogList'
+import ReservationLogList from './ReservationLogList'
 
 const TABS = [
   { key: 'ledger', label: '가계부' },
   { key: 'sms', label: '보낸 문자' },
+  { key: 'history', label: '예약 이력' },
 ] as const
 
-/* ── 관리자 탭: [가계부] / [보낸 문자] ── */
-export default function AdminClient({ tab, logs }: { tab: 'ledger' | 'sms'; logs: SmsLog[] }) {
+export type AdminTab = (typeof TABS)[number]['key']
+
+/* ── 관리자 탭: [가계부] / [보낸 문자] / [예약 이력] ── */
+export default function AdminClient({ tab, logs, history }: { tab: AdminTab; logs: SmsLog[]; history: ReservationLog[] }) {
   return (
     <div className="min-h-screen">
       <BrandHeader>
@@ -28,7 +33,7 @@ export default function AdminClient({ tab, logs }: { tab: 'ledger' | 'sms'; logs
         </div>
       </BrandHeader>
       <div className="px-4 py-4 max-w-2xl mx-auto">
-        {tab === 'sms' ? <SmsLogList logs={logs} /> : <LedgerView />}
+        {tab === 'sms' ? <SmsLogList initial={logs} /> : tab === 'history' ? <ReservationLogList initial={history} /> : <LedgerView />}
       </div>
     </div>
   )
