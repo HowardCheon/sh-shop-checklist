@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { splitDeduction } from '@/lib/booking/prepaid'
-import { SPECIAL_CARES, TRIAL_PACKAGES, defaultTrialChoice, isTrialUnpaid, kstToday, pickTrialPackage, trialCodeLabel, trialStatus, trialStatusMany, type TrialCode, type TrialKind, type TrialPackageRow } from '@/lib/booking/trial'
+import { MAX_TRIAL_USES, SPECIAL_CARES, TRIAL_PACKAGES, allocateTrialUses, defaultTrialChoice, isTrialUnpaid, kstToday, trialCodeLabel, trialStatus, trialStatusMany, type TrialCode, type TrialKind, type TrialPackageRow } from '@/lib/booking/trial'
 import { inReferralWindow, referralReward } from '@/lib/referral'
 
 type Method = 'card' | 'cash' | 'transfer'
@@ -29,8 +29,8 @@ export default function PaymentSheet({ reservation, onDone, onCancel }: {
   // 첫체험 차감 — 켜면 결제 금액 0원(수정 가능), 끄면 원래 금액 복원
   const [trialPkgs, setTrialPkgs] = useState<TrialPackageRow[]>([]) // 유효 첫체험권 (종류별 1개씩 여러 개 가능)
   const [trialOn, setTrialOn] = useState(false)
-  const [trialKind, setTrialKind] = useState<TrialKind>('basic')
-  const [trialCare, setTrialCare] = useState('')
+  // 이번에 차감할 첫체험 (시술 여러 개 동시면 최대 MAX_TRIAL_USES 개)
+  const [trialSel, setTrialSel] = useState<{ kind: TrialKind; care: string }[]>([{ kind: 'basic', care: '' }])
   const [amountBeforeTrial, setAmountBeforeTrial] = useState('')
   // 미결제 첫체험권 — 이번에 함께 결제 (기본 모두 결제, 끈 것만 기록)
   const [skipPay, setSkipPay] = useState<number[]>([])
@@ -72,9 +72,18 @@ export default function PaymentSheet({ reservation, onDone, onCancel }: {
   const today = kstToday()
   const trialSt = trialPkgs.length > 0 ? trialStatusMany(trialPkgs, today) : null
   const trialAvailable = !!trialSt && !trialSt.done
-  // 이번에 차감할 패키지 — 그 종류가 남은 것 중 만료 안 된 것, 만료일 빠른 순
-  const usePkg = trialOn ? pickTrialPackage(trialPkgs, trialKind, today) : null
-  const usePkgExpired = !!usePkg && trialStatus(usePkg, today).expired
+  // 사용마다 차감할 패키지 — 그 종류가 남은 것 중 만료 안 된 것, 만료일 빠른 순 (앞 사용분 빼고)
+  const usePkgs = trialOn ? allocateTrialUses(trialPkgs, trialSel.map(t => t.kind), today) : []
+  const usePkgExpired = usePkgs.some(p => !!p && trialStatus(p, today).expired)
+  // i번째 사용에서 고를 수 있는 남은 횟수 (다른 사용분 제외)
+  const leftFor = (i: number, k: TrialKind) => !trialSt ? 0
+    : (k === 'basic' ? trialSt.basicLeft : trialSt.specialLeft) - trialSel.filter((t, j) => j !== i && t.kind === k).length
+  const canAddUse = trialOn && trialSel.length < MAX_TRIAL_USES && !!trialSt && trialSt.basicLeft + trialSt.specialLeft > trialSel.length
+  const setSel = (i: number, v: { kind: TrialKind; care: string }) => setTrialSel(sel => sel.map((t, j) => (j === i ? v : t)))
+  const addUse = () => {
+    const kind: TrialKind = leftFor(trialSel.length, 'special') > 0 ? 'special' : 'basic'
+    setTrialSel(sel => [...sel, { kind, care: '' }])
+  }
   const ownedCodes = new Set(trialPkgs.map(p => p.package_code))
   const availCodes = (Object.keys(TRIAL_PACKAGES) as TrialCode[]).filter(c => !ownedCodes.has(c))
 
@@ -85,9 +94,9 @@ export default function PaymentSheet({ reservation, onDone, onCancel }: {
       const guess = defaultTrialChoice(reservation.product_name)
       const canBasic = st.basicLeft > 0
       const canSpecial = st.specialLeft > 0
-      if (guess?.kind === 'special' && canSpecial) { setTrialKind('special'); setTrialCare(guess.care) }
-      else if (guess?.kind === 'basic' && canBasic) { setTrialKind('basic'); setTrialCare('') }
-      else { setTrialKind(canBasic ? 'basic' : 'special'); setTrialCare('') }
+      if (guess?.kind === 'special' && canSpecial) setTrialSel([{ kind: 'special', care: guess.care }])
+      else if (guess?.kind === 'basic' && canBasic) setTrialSel([{ kind: 'basic', care: '' }])
+      else setTrialSel([{ kind: canBasic ? 'basic' : 'special', care: '' }])
       setAmountBeforeTrial(amount)
       setAmount('0')
     } else {
@@ -114,7 +123,7 @@ ${defs.length > 1 ? '종류마다 따로 등록되고 유효기간도 각각입�
     setRegCodes([])
     if (!trialOn) toggleTrial(true, trialStatusMany(next, today))
   }
-  const trialLabel = trialKind === 'basic' ? '베이직' : `스페셜${trialCare ? ` - ${trialCare}` : ''}`
+  const trialLabel = trialSel.map(t => (t.kind === 'basic' ? '베이직' : `스페셜${t.care ? ` - ${t.care}` : ''}`)).join(' + ')
 
   const value = Number(amount) || 0
   const unpaidPkgs = trialPkgs.filter(p => isTrialUnpaid(p))
@@ -127,8 +136,8 @@ ${defs.length > 1 ? '종류마다 따로 등록되고 유효기간도 각각입�
 
   const submit = async () => {
     if (amount === '' || value < 0) { setErr('결제 금액을 입력하세요'); return }
-    if (trialOn && trialKind === 'special' && !trialCare) { setErr('첫체험 스페셜 케어 시술을 선택하세요'); return }
-    if (trialOn && !usePkg) { setErr('차감할 첫체험권이 없습니다'); return }
+    if (trialOn && trialSel.some(t => t.kind === 'special' && !t.care)) { setErr('첫체험 스페셜 케어 시술을 선택하세요'); return }
+    if (trialOn && usePkgs.some(p => !p)) { setErr('차감할 첫체험권이 없습니다'); return }
     if (trialOn && usePkgExpired && !confirm('만료된 첫체험권입니다. 그래도 차감할까요?')) return
     setSaving(true); setErr('')
     const res = await fetch(`/api/reservations/${reservation.id}/complete`, {
@@ -136,7 +145,7 @@ ${defs.length > 1 ? '종류마다 따로 등록되고 유효기간도 각각입�
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         amount: value, use_prepaid: usePrepaid && hasBalance, other_method: split.other > 0 ? method : null, memo: memo || null,
-        ...(trialOn && usePkg ? { trial: { package_id: usePkg.id, kind: trialKind, care_name: trialKind === 'special' ? trialCare : null } } : {}),
+        ...(trialOn ? { trials: trialSel.map((t, i) => ({ package_id: usePkgs[i]!.id, kind: t.kind, care_name: t.kind === 'special' ? t.care : null })) } : {}),
         ...(payPkgs.length > 0 ? { trial_payment: { package_ids: payPkgs.map(p => p.id) } } : {}),
       }),
     })
@@ -171,30 +180,50 @@ ${defs.length > 1 ? '종류마다 따로 등록되고 유효기간도 각각입�
             </label>
             {trialOn && (
               <>
-                <div className="flex gap-1.5">
-                  {(['basic', 'special'] as const).map(k => {
-                    const left = k === 'basic' ? trialSt.basicLeft : trialSt.specialLeft
-                    return (
-                      <button key={k} type="button" disabled={left === 0} onClick={() => { setTrialKind(k); if (k === 'basic') setTrialCare('') }}
-                        className="flex-1 py-1.5 rounded-lg text-xs font-600 border disabled:opacity-30"
-                        style={trialKind === k ? { background: '#bc7659', color: '#fff', borderColor: '#bc7659' } : { color: '#a5624a', borderColor: '#f3e6de', background: '#fff' }}>
-                        {k === 'basic' ? '베이직' : '스페셜'} ({left})
-                      </button>
-                    )
-                  })}
-                </div>
-                {trialKind === 'special' && (
-                  <div className="flex flex-wrap gap-1.5">
-                    {SPECIAL_CARES.map(c => (
-                      <button key={c} type="button" onClick={() => setTrialCare(c)} className="px-2.5 py-1 rounded-full text-xs font-600 border"
-                        style={trialCare === c ? { background: '#bc7659', color: '#fff', borderColor: '#bc7659' } : { color: '#a5624a', borderColor: '#f3e6de', background: '#fff' }}>
-                        {c}
-                      </button>
-                    ))}
-                  </div>
-                )}
-                {trialPkgs.length > 1 && usePkg && (
-                  <p className="text-[11px] text-amber-700">→ {trialCodeLabel(usePkg.package_code)}에서 차감 (~{usePkg.expires_on.replaceAll('-', '.')}{usePkgExpired ? ' · 만료' : ''})</p>
+                {trialSel.map((t, i) => {
+                  const p = usePkgs[i]
+                  return (
+                    <div key={i} className={`space-y-2${i > 0 ? ' pt-2 border-t border-amber-200' : ''}`}>
+                      {trialSel.length > 1 && (
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-700 text-amber-800">시술 {i + 1}</span>
+                          {i > 0 && (
+                            <button type="button" onClick={() => setTrialSel(sel => sel.filter((_, j) => j !== i))} className="text-[11px] text-amber-700 underline">빼기</button>
+                          )}
+                        </div>
+                      )}
+                      <div className="flex gap-1.5">
+                        {(['basic', 'special'] as const).map(k => {
+                          const left = leftFor(i, k)
+                          return (
+                            <button key={k} type="button" disabled={left <= 0} onClick={() => setSel(i, { kind: k, care: k === 'special' && t.kind === 'special' ? t.care : '' })}
+                              className="flex-1 py-1.5 rounded-lg text-xs font-600 border disabled:opacity-30"
+                              style={t.kind === k ? { background: '#bc7659', color: '#fff', borderColor: '#bc7659' } : { color: '#a5624a', borderColor: '#f3e6de', background: '#fff' }}>
+                              {k === 'basic' ? '베이직' : '스페셜'} ({Math.max(left, 0)})
+                            </button>
+                          )
+                        })}
+                      </div>
+                      {t.kind === 'special' && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {SPECIAL_CARES.map(c => (
+                            <button key={c} type="button" onClick={() => setSel(i, { kind: 'special', care: c })} className="px-2.5 py-1 rounded-full text-xs font-600 border"
+                              style={t.care === c ? { background: '#bc7659', color: '#fff', borderColor: '#bc7659' } : { color: '#a5624a', borderColor: '#f3e6de', background: '#fff' }}>
+                              {c}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {trialPkgs.length > 1 && p && (
+                        <p className="text-[11px] text-amber-700">→ {trialCodeLabel(p.package_code)}에서 차감 (~{p.expires_on.replaceAll('-', '.')}{trialStatus(p, today).expired ? ' · 만료' : ''})</p>
+                      )}
+                    </div>
+                  )
+                })}
+                {canAddUse && (
+                  <button type="button" onClick={addUse} className="w-full py-1.5 rounded-lg text-xs font-600 border border-dashed border-amber-300 text-amber-800 bg-white">
+                    + 하나 더 사용 (시술 {MAX_TRIAL_USES}개 동시)
+                  </button>
                 )}
                 <p className="text-[11px] text-amber-700">첫체험권은 이미 결제된 상품이라 결제 금액을 0원으로 바꿨어요. 추가 비용이 있으면 금액을 고쳐 주세요.</p>
               </>

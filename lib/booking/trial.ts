@@ -9,7 +9,10 @@ export const TRIAL_PACKAGES: Record<TrialCode, { label: string; price: number; b
   trial4: { label: '첫체험 4회', price: 219000, basic: 1, special: 3, months: 3 },
 }
 
-export const SPECIAL_CARES = ['플라즈마', '로즈 해독', '상체', '하체'] as const
+/** 시술 완료 한 번에 차감할 수 있는 첫체험 최대 개수 (시술 2개 동시) */
+export const MAX_TRIAL_USES = 2
+
+export const SPECIAL_CARES =['플라즈마', '로즈 해독', '상체', '하체'] as const
 
 export interface TrialPackageRow {
   id: number
@@ -125,6 +128,18 @@ export function pickTrialPackage<T extends StatusPkg>(pkgs: T[], kind: TrialKind
   const cands = pkgs.filter(p => left(p) > 0)
   cands.sort((a, b) => Number(trialStatus(a, today).expired) - Number(trialStatus(b, today).expired) || a.expires_on.localeCompare(b.expires_on))
   return cands[0] ?? null
+}
+
+/** 한 번에 여러 개 차감 — 사용마다 차감할 패키지 배정 (앞 사용분을 빼고 다음 것 고름). 남은 횟수가 모자라면 그 자리는 null */
+export function allocateTrialUses<T extends StatusPkg>(pkgs: T[], kinds: TrialKind[], today: string): (T | null)[] {
+  const sim = pkgs.map(p => ({ ...p, _src: p }))
+  return kinds.map(kind => {
+    const p = pickTrialPackage(sim, kind, today)
+    if (!p) return null
+    if (kind === 'basic') p.basic_used++
+    else p.special_used++
+    return p._src
+  })
 }
 
 /** 예약 배지 (패키지 여러 개 합산) — 남은 횟수 없고 미결제도 없으면 null */

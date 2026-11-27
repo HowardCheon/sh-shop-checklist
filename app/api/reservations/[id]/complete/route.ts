@@ -1,17 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabase } from '@/lib/supabase'
 import { BookingError } from '@/lib/booking/errors'
-import { validateUse } from '@/lib/booking/trial'
+import { MAX_TRIAL_USES, validateUse, type TrialUseRow } from '@/lib/booking/trial'
 import { pay, voidPayment, paymentErrorResponse, describePayment, type PaymentMethod } from '@/lib/payments'
 import { useTrial, cancelTrialUse, trialUseLabel, payTrial, unpayTrial } from '@/lib/trial'
 
 const METHODS: PaymentMethod[] = ['card', 'cash', 'transfer']
 
-/* 시술 완료 + 결제 (+ 첫체험 차감) — { amount, use_prepaid, other_method?, memo?, trial?: { package_id, kind, care_name? }, trial_payment?: { package_ids[] | package_id } }
+/* 시술 완료 + 결제 (+ 첫체험 차감) — { amount, use_prepaid, other_method?, memo?, trials?: [{ package_id, kind, care_name? }] (한 번에 최대 2개) | trial?: {…}, trial_payment?: { package_ids[] | package_id } }
    trial_payment: 미결제 첫체험권(여러 개 가능)을 함께 결제 (패키지마다 시술 결제와 별도 1건, 같은 선불 사용 여부·결제수단) */
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
-  const { amount, use_prepaid, other_method, memo, trial, trial_payment } = await req.json()
+  const { amount, use_prepaid, other_method, memo, trial, trials, trial_payment } = await req.json()
 
   const value = Number(amount)
   if (!Number.isInteger(value) || value < 0) return NextResponse.json({ error: '결제 금액을 확인하세요' }, { status: 400 })
@@ -21,17 +21,22 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (!existing) return NextResponse.json({ error: '예약 없음' }, { status: 404 })
   if (existing.status !== 'scheduled') return NextResponse.json({ error: '예약 상태에서만 완료 처리할 수 있습니다' }, { status: 409 })
 
-  // 첫체험 차감 요청 검증 — 이 예약 고객의 유효 첫체험권이어야 함
-  let trialReq: { packageId: number; kind: 'basic' | 'special'; careName: string | null } | null = null
-  if (trial) {
+  // 첫체험 차감 요청 검증 (한 번에 최대 2개) — 이 예약 고객의 유효 첫체험권이어야 함
+  const rawTrials: { package_id?: unknown; kind?: unknown; care_name?: unknown }[] = Array.isArray(trials) ? trials : trial ? [trial] : []
+  if (rawTrials.length > MAX_TRIAL_USES) return NextResponse.json({ error: `첫체험은 한 번에 ${MAX_TRIAL_USES}개까지 사용할 수 있습니다` }, { status: 400 })
+  const trialReqs: { packageId: number; kind: 'basic' | 'special'; careName: string | null }[] = []
+  for (const t of rawTrials) {
     try {
-      const v = validateUse(trial.kind, trial.care_name)
-      trialReq = { packageId: Number(trial.package_id), kind: v.kind, careName: v.careName }
+      const v = validateUse(t?.kind, t?.care_name)
+      trialReqs.push({ packageId: Number(t.package_id), kind: v.kind, careName: v.careName })
     } catch (e) {
       return NextResponse.json({ error: e instanceof BookingError ? e.message : '첫체험 입력 오류' }, { status: 400 })
     }
-    const { data: pkg } = await supabase.from('sh_shop_trial_packages').select('id, customer_id, status').eq('id', trialReq.packageId).maybeSingle()
-    if (!pkg || pkg.status !== 'active' || !existing.customer_id || pkg.customer_id !== existing.customer_id) {
+  }
+  if (trialReqs.length > 0) {
+    const ids = [...new Set(trialReqs.map(t => t.packageId))]
+    const { data: pkgs } = await supabase.from('sh_shop_trial_packages').select('id, customer_id, status').in('id', ids.filter(n => Number.isInteger(n) && n > 0))
+    if (!existing.customer_id || (pkgs ?? []).length !== ids.length || pkgs!.some(p => p.status !== 'active' || p.customer_id !== existing.customer_id)) {
       return NextResponse.json({ error: '이 고객의 첫체험권이 아닙니다' }, { status: 400 })
     }
   }
@@ -78,12 +83,16 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     return NextResponse.json(body, { status })
   }
 
-  // 첫체험 차감 (예약 연결) — 실패하면 결제 되돌림
-  let trialUse = null
-  if (trialReq) {
+  // 첫체험 차감 (예약 연결) — 하나라도 실패하면 앞서 차감한 것·결제 되돌림
+  const trialUses: TrialUseRow[] = []
+  const rollbackTrialUses = async () => {
+    for (const u of trialUses) await cancelTrialUse(u.id).catch(err => console.error('첫체험 롤백 실패', err))
+  }
+  for (const t of trialReqs) {
     try {
-      trialUse = (await useTrial(trialReq.packageId, trialReq.kind, trialReq.careName, null, existing.id)).use
+      trialUses.push((await useTrial(t.packageId, t.kind, t.careName, null, existing.id)).use)
     } catch (e) {
+      await rollbackTrialUses()
       await voidPayment(payment.id).catch(err => console.error('결제 롤백 실패', err))
       await rollbackTrialPay()
       const { body, status } = paymentErrorResponse(e)
@@ -100,7 +109,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     .maybeSingle()
   if (error || !data) {
     // 상태 변경 실패 시 첫체험 차감·결제 되돌림
-    if (trialUse) await cancelTrialUse(trialUse.id).catch(err => console.error('첫체험 롤백 실패', err))
+    await rollbackTrialUses()
     await voidPayment(payment.id).catch(err => console.error('결제 롤백 실패', err))
     await rollbackTrialPay()
     return NextResponse.json({ error: '완료 처리에 실패했습니다' }, { status: error ? 500 : 409 })
@@ -109,10 +118,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   await supabase.from('sh_shop_reservation_history').insert({
     reservation_id: data.id,
     action: 'completed',
-    description: `시술 완료 · ${describePayment(payment)}${trialUse ? ` · 첫체험 ${trialUseLabel(trialUse)} 차감` : ''}${trialPaid.map(t => ` · 첫체험권 결제 ${describePayment(t.payment)}`).join('')}`,
+    description: `시술 완료 · ${describePayment(payment)}${trialUses.length > 0 ? ` · 첫체험 ${trialUses.map(trialUseLabel).join(', ')} 차감` : ''}${trialPaid.map(t => ` · 첫체험권 결제 ${describePayment(t.payment)}`).join('')}`,
     old_value: existing,
     new_value: data,
   })
 
-  return NextResponse.json({ ...data, payment, trial_use: trialUse, trial_payment: trialPaid[0]?.payment ?? null, trial_payments: trialPaid.map(t => t.payment) })
+  return NextResponse.json({ ...data, payment, trial_use: trialUses[0] ?? null, trial_uses: trialUses, trial_payment: trialPaid[0]?.payment ?? null, trial_payments: trialPaid.map(t => t.payment) })
 }

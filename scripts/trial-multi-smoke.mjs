@@ -66,6 +66,47 @@ try {
   const D = await newCustomer('다중체험D', '010-9999-0094')
   r = await call('POST', `/api/customers/${D.id}/trial`, { codes: ['trial2', 'trial4'], price: 1000, pay_later: true })
   check('여러 개 + 금액 지정 → 400', r.status === 400, r)
+
+  // 8. 한 번에 2개 사용 (시술 2개 동시) — 2회권 베이직 + 4회권 스페셜
+  const E = await newCustomer('다중체험E', '010-9999-0095')
+  r = await call('POST', `/api/customers/${E.id}/trial`, { codes: ['trial2', 'trial4'], other_method: 'card' })
+  const [e2, e4] = r.body?.packages ?? []
+  const resvE = (await newResv(E.id, '010-9999-0095', '13:00')).body
+  r = await call('POST', `/api/reservations/${resvE.id}/complete`, {
+    amount: 0, trials: [{ package_id: e2.id, kind: 'basic' }, { package_id: e4.id, kind: 'special', care_name: '상체' }],
+  })
+  const ePk = async () => sql(`select package_code, basic_used, special_used from sh_shop_trial_packages where customer_id = ${E.id} order by package_code`)
+  let ep = await ePk()
+  check('2개 동시 사용 → 200 · trial_uses 2건', r.status === 200 && r.body.trial_uses?.length === 2, r)
+  check('2회권 베이직 1 + 4회권 스페셜 1 차감', ep[0].basic_used === 1 && ep[1].special_used === 1, ep)
+  const hist = await sql(`select description from sh_shop_reservation_history where reservation_id = ${resvE.id} and action = 'completed'`)
+  check('예약 이력에 두 사용 모두 기록', /베이직, 스페셜 - 상체 차감/.test(hist[0]?.description ?? ''), hist)
+
+  // 완료 → 예약 되돌리면 2개 모두 복원
+  r = await call('PUT', `/api/reservations/${resvE.id}`, { status: 'scheduled' })
+  ep = await ePk()
+  check('예약 되돌리면 2개 모두 복원', r.status === 200 && ep.every(p => p.basic_used === 0 && p.special_used === 0), [r, ep])
+
+  // 3개 이상 → 400
+  r = await call('POST', `/api/reservations/${resvE.id}/complete`, {
+    amount: 0, trials: [{ package_id: e4.id, kind: 'special', care_name: '상체' }, { package_id: e4.id, kind: 'special', care_name: '하체' }, { package_id: e4.id, kind: 'special', care_name: '플라즈마' }],
+  })
+  check('3개 동시 → 400', r.status === 400, r)
+
+  // 같은 패키지 베이직 2번 (1회뿐) → 두 번째 실패 → 첫 번째 차감도 되돌림
+  r = await call('POST', `/api/reservations/${resvE.id}/complete`, {
+    amount: 0, trials: [{ package_id: e2.id, kind: 'basic' }, { package_id: e2.id, kind: 'basic' }],
+  })
+  ep = await ePk()
+  const eResv = await sql(`select status from sh_shop_reservations where id = ${resvE.id}`)
+  check('횟수 부족 → 실패 · 차감 전부 롤백 · 예약 상태 유지', r.status >= 400 && ep[0].basic_used === 0 && eResv[0]?.status === 'scheduled', [r, ep, eResv])
+
+  // 같은 패키지 스페셜 2개 → 성공
+  r = await call('POST', `/api/reservations/${resvE.id}/complete`, {
+    amount: 0, trials: [{ package_id: e4.id, kind: 'special', care_name: '상체' }, { package_id: e4.id, kind: 'special', care_name: '하체' }],
+  })
+  ep = await ePk()
+  check('4회권 스페셜 2개 동시 → 2회 차감', r.status === 200 && ep[1].special_used === 2, [r, ep])
 } finally {
   await cleanupTestData()
 }

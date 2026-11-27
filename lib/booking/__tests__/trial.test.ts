@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { defaultTrialChoice, isTrialUnpaid, kstToday, pickTrialPackage, trialBadge, trialBadgeMany, trialCodeLabel, trialCodes, trialPackage, trialStatus, trialStatusMany, validateUse } from '../trial'
+import { allocateTrialUses, defaultTrialChoice, isTrialUnpaid, kstToday, pickTrialPackage, trialBadge, trialBadgeMany, trialCodeLabel, trialCodes, trialPackage, trialStatus, trialStatusMany, validateUse } from '../trial'
 
 const pkg = { basic_total: 1, special_total: 3, basic_used: 0, special_used: 1, expires_on: '2026-11-06' }
 
@@ -42,6 +42,12 @@ describe('여러 패키지', () => {
   it('만료된 패키지는 뒤로', () => {
     expect(pickTrialPackage([t2, t4], 'basic', '2026-12-10')?.id).toBe(2)
     expect(pickTrialPackage([t2], 'basic', '2026-12-10')?.id).toBe(1)
+  })
+  it('한 번에 여러 개 차감 — 앞 사용분 빼고 배정, 모자라면 null', () => {
+    expect(allocateTrialUses([t4, t2], ['basic', 'basic'], '2026-11-27').map(p => p?.id)).toEqual([1, 2])
+    expect(allocateTrialUses([t4, t2], ['basic', 'special'], '2026-11-27').map(p => p?.id)).toEqual([1, 2])
+    expect(allocateTrialUses([t2], ['basic', 'basic'], '2026-11-27').map(p => p?.id ?? null)).toEqual([1, null])
+    expect(t2.basic_used).toBe(0) // 원본 불변
   })
   it('배지 합산 · 미결제 하나라도 있으면 표시', () => {
     expect(trialBadgeMany([t2, t4], '2026-11-27')).toEqual({ label: '첫체험 B2·S3', expired: false, unpaid: false })
