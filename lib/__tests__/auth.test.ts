@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest'
-import { createSessionToken, verifySessionToken, verifyPin } from '../auth'
+import { createSessionToken, verifyBearer, verifySessionToken, verifyPin } from '../auth'
 
 beforeEach(() => {
   process.env.ADMIN_SESSION_SECRET = 'x'.repeat(40)
@@ -35,5 +35,15 @@ describe('관리자 세션', () => {
     expect(verifyPin('1234')).toBe(true)
     expect(verifyPin('0000')).toBe(false)
     expect(verifyPin(1234)).toBe(false)
+  })
+})
+
+describe('verifyBearer', () => {
+  it('Bearer 비밀키 일치만 통과, 비밀키 미설정이면 항상 거부', () => {
+    expect(verifyBearer('Bearer s3cret', 's3cret')).toBe(true)
+    expect(verifyBearer('Bearer wrong', 's3cret')).toBe(false)
+    expect(verifyBearer('s3cret', 's3cret')).toBe(false)
+    expect(verifyBearer(null, 's3cret')).toBe(false)
+    expect(verifyBearer('Bearer undefined', undefined)).toBe(false)
   })
 })

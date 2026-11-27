@@ -40,3 +40,8 @@ export function verifyPin(pin: unknown): boolean {
   const expected = process.env.ADMIN_PIN
   return !!expected && typeof pin === 'string' && safeEqual(pin, expected)
 }
+
+/** 서버 간 호출의 Bearer 비밀키 확인 (크론·네이버 동기화) — 시간 일정 비교 */
+export function verifyBearer(header: string | null, expected: string | undefined): boolean {
+  return !!expected && !!header && safeEqual(header, `Bearer ${expected}`)
+}

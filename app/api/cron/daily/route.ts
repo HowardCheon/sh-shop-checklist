@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { verifyBearer } from '@/lib/auth'
 import { supabase } from '@/lib/supabase'
 import { getBalance } from '@/lib/solapi'
 import { balanceMessage } from '@/lib/alerts'
@@ -11,8 +12,7 @@ import { kstYesterday, accessReportMessage } from '@/lib/daily-report'
  * 1) 무료 Supabase 프로젝트 일시정지(7일 무요청) 방지
  * 2) 솔라피 잔액 + 어제 홈페이지 접속 리포트를 텔레그램 알림방으로 보고 */
 export async function GET(req: NextRequest) {
-  const secret = process.env.CRON_SECRET
-  if (!secret || req.headers.get('authorization') !== `Bearer ${secret}`) {
+  if (!verifyBearer(req.headers.get('authorization'), process.env.CRON_SECRET)) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
   }
   const { count, error } = await supabase.from('sh_shop_products').select('id', { count: 'exact', head: true })

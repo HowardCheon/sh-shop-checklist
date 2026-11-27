@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { verifyBearer } from '@/lib/auth'
 import { parseNaverSyncInput, syncNaverBooking } from '@/lib/booking/naver-sync'
 
 /* biz_auto 전용 — 네이버 예약 메일을 예약으로 반영 (Bearer NAVER_SYNC_SECRET)
  * POST { action: 'upsert'|'cancel', naverId, date, time, durationMin, menu, name, phone }
  * → { result: created|updated|unchanged|cancelled|not_found|conflict|invalid, ... } */
 export async function POST(req: NextRequest) {
-  const secret = process.env.NAVER_SYNC_SECRET
-  if (!secret || req.headers.get('authorization') !== `Bearer ${secret}`) {
+  if (!verifyBearer(req.headers.get('authorization'), process.env.NAVER_SYNC_SECRET)) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
   }
   const input = parseNaverSyncInput(await req.json().catch(() => null))
