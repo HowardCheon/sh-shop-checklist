@@ -7,8 +7,8 @@ import { useTrial, cancelTrialUse, trialUseLabel, payTrial, unpayTrial } from '@
 
 const METHODS: PaymentMethod[] = ['card', 'cash', 'transfer']
 
-/* 시술 완료 + 결제 (+ 첫체험 차감) — { amount, use_prepaid, other_method?, memo?, trial?: { package_id, kind, care_name? }, trial_payment?: { package_id } }
-   trial_payment: 미결제 첫체험권을 함께 결제 (시술 결제와 별도 1건, 같은 선불 사용 여부·결제수단) */
+/* 시술 완료 + 결제 (+ 첫체험 차감) — { amount, use_prepaid, other_method?, memo?, trial?: { package_id, kind, care_name? }, trial_payment?: { package_ids[] | package_id } }
+   trial_payment: 미결제 첫체험권(여러 개 가능)을 함께 결제 (패키지마다 시술 결제와 별도 1건, 같은 선불 사용 여부·결제수단) */
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   const { amount, use_prepaid, other_method, memo, trial, trial_payment } = await req.json()
@@ -36,24 +36,27 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     }
   }
 
-  // 미결제 첫체험권 함께 결제 — 이 예약 고객의 유효·미결제 패키지여야 함
-  let trialPayPkgId: number | null = null
+  // 미결제 첫체험권 함께 결제 — 이 예약 고객의 유효 패키지여야 함
+  let trialPayPkgIds: number[] = []
   if (trial_payment) {
-    const pkgId = Number(trial_payment.package_id)
-    const { data: pkg } = await supabase.from('sh_shop_trial_packages').select('id, customer_id, status').eq('id', pkgId).maybeSingle()
-    if (!pkg || pkg.status !== 'active' || !existing.customer_id || pkg.customer_id !== existing.customer_id) {
+    const raw: unknown[] = Array.isArray(trial_payment.package_ids) ? trial_payment.package_ids : [trial_payment.package_id]
+    const ids = [...new Set(raw.map(Number))].filter(n => Number.isInteger(n) && n > 0)
+    const { data: pkgs } = await supabase.from('sh_shop_trial_packages').select('id, customer_id, status').in('id', ids)
+    if (ids.length === 0 || !existing.customer_id || (pkgs ?? []).length !== ids.length
+      || pkgs!.some(p => p.status !== 'active' || p.customer_id !== existing.customer_id)) {
       return NextResponse.json({ error: '이 고객의 첫체험권이 아닙니다' }, { status: 400 })
     }
-    trialPayPkgId = pkg.id
+    trialPayPkgIds = ids
   }
-  let trialPaid: Awaited<ReturnType<typeof payTrial>> | null = null
+  const trialPaid: Awaited<ReturnType<typeof payTrial>>[] = []
   const rollbackTrialPay = async () => {
-    if (trialPaid) await unpayTrial(trialPaid.package.id).catch(err => console.error('첫체험 결제 롤백 실패', err))
+    for (const t of trialPaid) await unpayTrial(t.package.id).catch(err => console.error('첫체험 결제 롤백 실패', err))
   }
-  if (trialPayPkgId) {
+  for (const pkgId of trialPayPkgIds) {
     try {
-      trialPaid = await payTrial(trialPayPkgId, !!use_prepaid, other_method ?? null)
+      trialPaid.push(await payTrial(pkgId, !!use_prepaid, other_method ?? null))
     } catch (e) {
+      await rollbackTrialPay()
       const { body, status } = paymentErrorResponse(e)
       return NextResponse.json(body, { status })
     }
@@ -106,10 +109,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   await supabase.from('sh_shop_reservation_history').insert({
     reservation_id: data.id,
     action: 'completed',
-    description: `시술 완료 · ${describePayment(payment)}${trialUse ? ` · 첫체험 ${trialUseLabel(trialUse)} 차감` : ''}${trialPaid ? ` · 첫체험권 결제 ${describePayment(trialPaid.payment)}` : ''}`,
+    description: `시술 완료 · ${describePayment(payment)}${trialUse ? ` · 첫체험 ${trialUseLabel(trialUse)} 차감` : ''}${trialPaid.map(t => ` · 첫체험권 결제 ${describePayment(t.payment)}`).join('')}`,
     old_value: existing,
     new_value: data,
   })
 
-  return NextResponse.json({ ...data, payment, trial_use: trialUse, trial_payment: trialPaid?.payment ?? null })
+  return NextResponse.json({ ...data, payment, trial_use: trialUse, trial_payment: trialPaid[0]?.payment ?? null, trial_payments: trialPaid.map(t => t.payment) })
 }

@@ -13,7 +13,7 @@ const RPC_ERRORS: Record<string, [number, string]> = {
   PAYMENT_NOT_FOUND: [404, '결제를 찾을 수 없습니다'],
   ALREADY_VOIDED: [409, '이미 취소된 결제입니다'],
   NO_BALANCE: [409, '환불할 잔액이 없습니다'],
-  ALREADY_REGISTERED: [409, '이미 첫체험 패키지가 등록된 고객입니다'],
+  ALREADY_REGISTERED: [409, '이미 같은 첫체험 패키지가 등록된 고객입니다 (같은 첫체험은 한 번만)'],
   NO_REMAINING: [409, '남은 횟수가 없습니다'],
   PACKAGE_NOT_FOUND: [404, '첫체험 패키지를 찾을 수 없습니다'],
   PACKAGE_CANCELLED: [409, '취소된 첫체험 패키지입니다'],
@@ -21,7 +21,7 @@ const RPC_ERRORS: Record<string, [number, string]> = {
   ALREADY_CANCELLED: [409, '이미 취소되었습니다'],
   HAS_USES: [409, '사용 내역이 있어 등록을 취소할 수 없습니다. 사용을 먼저 취소하세요'],
   INVALID_TRIAL_USE: [400, '사용 종류가 올바르지 않습니다'],
-  sh_shop_trial_packages_active_uq: [409, '이미 첫체험 패키지가 등록된 고객입니다'], // 동시 등록이 유니크 인덱스에 걸린 경우
+  sh_shop_trial_packages_active_code_uq: [409, '이미 같은 첫체험 패키지가 등록된 고객입니다 (같은 첫체험은 한 번만)'], // 동시 등록이 유니크 인덱스에 걸린 경우
   BELOW_PREPAID: [409, '선불로 결제된 금액보다 낮출 수 없습니다. 결제(또는 등록)를 취소한 뒤 다시 처리하세요'],
   TRIAL_PAYMENT: [409, '첫체험 패키지 결제입니다. 고객 상세 첫체험 카드에서 결제 취소(미결제로) 또는 등록 취소로 처리하세요'],
   ALREADY_PAID: [409, '이미 결제된 첫체험권입니다'],

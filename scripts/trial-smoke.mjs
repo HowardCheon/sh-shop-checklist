@@ -22,8 +22,8 @@ try {
   r = await call('POST', `/api/customers/${cid}/trial`, { code: 'trial4', use_prepaid: false, other_method: 'card' })
   const pkg = r.body?.package
   check('4회 카드 등록: 219,000원 결제 + 베이직1/스페셜3', r.status === 200 && r.body.payment.total_amount === 219000 && r.body.payment.other_method === 'card' && pkg.basic_total === 1 && pkg.special_total === 3, r)
-  r = await call('POST', `/api/customers/${cid}/trial`, { code: 'trial2', other_method: 'cash' })
-  check('중복 등록 → 409', r.status === 409, r)
+  r = await call('POST', `/api/customers/${cid}/trial`, { code: 'trial4', other_method: 'cash' })
+  check('같은 종류 중복 등록 → 409', r.status === 409, r)
 
   r = await call('POST', `/api/payments/${pkg.payment_id}/void`)
   check('결제 내역에서 첫체험 결제 직접 취소 → 409', r.status === 409, r)
@@ -68,7 +68,7 @@ try {
   check('등록 취소 → 선불 10만 복원', r.status === 200 && bal.prepaid_cash === 100000, [r, bal])
 
   r = await call('GET', `/api/customers/${cid}/trial`)
-  check('취소 후 유효 패키지 없음', r.status === 200 && r.body.package === null, r)
+  check('취소 후 유효 패키지 없음', r.status === 200 && r.body.packages.length === 0, r)
 
   // 입력 오류·없는 고객
   r = await call('GET', '/api/customers/999999999/trial')

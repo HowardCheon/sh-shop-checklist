@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { defaultTrialChoice, isTrialUnpaid, kstToday, trialBadge, trialPackage, trialStatus, validateUse } from '../trial'
+import { defaultTrialChoice, isTrialUnpaid, kstToday, pickTrialPackage, trialBadge, trialBadgeMany, trialCodeLabel, trialCodes, trialPackage, trialStatus, trialStatusMany, validateUse } from '../trial'
 
 const pkg = { basic_total: 1, special_total: 3, basic_used: 0, special_used: 1, expires_on: '2026-11-06' }
 
@@ -10,6 +10,43 @@ describe('trialPackage', () => {
   })
   it('잘못된 코드는 INVALID_INPUT', () => {
     for (const c of ['trial3', 'toString', '', null, 4]) expect(() => trialPackage(c)).toThrow(/패키지/)
+  })
+})
+
+describe('trialCodes', () => {
+  it('단일·여러 개 → 표준 순서', () => {
+    expect(trialCodes('trial2')).toEqual(['trial2'])
+    expect(trialCodes(['trial4', 'trial2'])).toEqual(['trial2', 'trial4'])
+  })
+  it('빈 목록·같은 종류 중복·잘못된 코드는 오류', () => {
+    expect(() => trialCodes([])).toThrow(/패키지/)
+    expect(() => trialCodes(['trial2', 'trial2'])).toThrow(/중복/)
+    expect(() => trialCodes(['trial2', 'x'])).toThrow(/패키지/)
+  })
+  it('trialCodeLabel', () => {
+    expect(trialCodeLabel('trial4')).toBe('첫체험 4회')
+    expect(trialCodeLabel('old')).toBe('old')
+  })
+})
+
+describe('여러 패키지', () => {
+  const t2 = { id: 1, basic_total: 1, special_total: 1, basic_used: 0, special_used: 1, expires_on: '2026-12-01' }
+  const t4 = { id: 2, basic_total: 1, special_total: 3, basic_used: 0, special_used: 0, expires_on: '2027-02-01' }
+  it('남은 횟수 합산', () => {
+    expect(trialStatusMany([t2, t4], '2026-11-27')).toMatchObject({ basicLeft: 2, specialLeft: 3, expired: false, done: false })
+  })
+  it('차감 패키지 — 만료일 빠른 것 우선, 그 종류가 남은 것만', () => {
+    expect(pickTrialPackage([t4, t2], 'basic', '2026-11-27')?.id).toBe(1)
+    expect(pickTrialPackage([t4, t2], 'special', '2026-11-27')?.id).toBe(2)
+  })
+  it('만료된 패키지는 뒤로', () => {
+    expect(pickTrialPackage([t2, t4], 'basic', '2026-12-10')?.id).toBe(2)
+    expect(pickTrialPackage([t2], 'basic', '2026-12-10')?.id).toBe(1)
+  })
+  it('배지 합산 · 미결제 하나라도 있으면 표시', () => {
+    expect(trialBadgeMany([t2, t4], '2026-11-27')).toEqual({ label: '첫체험 B2·S3', expired: false, unpaid: false })
+    expect(trialBadgeMany([{ ...t2, price: 99000, payment_id: null }, { ...t4, price: 219000, payment_id: 3 }], '2026-11-27')?.unpaid).toBe(true)
+    expect(trialBadgeMany([], '2026-11-27')).toBeNull()
   })
 })
 

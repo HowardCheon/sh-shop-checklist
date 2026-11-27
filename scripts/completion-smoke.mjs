@@ -4,7 +4,7 @@ import { adminClient, check, cleanupTestData, finish, sql } from './smoke-lib.mj
 const BASE = process.argv[2] || 'http://localhost:3210'
 const call = await adminClient(BASE)
 const day = new Date(Date.now() + 9 * 3600e3 + 13 * 86400e3).toISOString().slice(0, 10)
-const trialOf = async cid => (await call('GET', `/api/customers/${cid}/trial`)).body
+const trialOf = async cid => { const b = (await call('GET', `/api/customers/${cid}/trial`)).body; return { ...b, package: b?.packages?.[0] ?? null } }
 const newResv = (cid, phone, time, product) => call('POST', '/api/reservations', {
   customer_name: '완료테스트', customer_phone: phone, customer_id: cid, product_id: product.id, product_name: product.name,
   duration_min: 60, start_at: `${day}T${time}:00+09:00`, price: product.price,

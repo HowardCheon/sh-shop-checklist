@@ -1,10 +1,10 @@
 /* 첫체험 패키지 — 등록·사용·취소는 DB 함수(트랜잭션 + 행 잠금), 고객 이력 기록 */
 import { supabase } from '@/lib/supabase'
 import { recordCustomerHistory } from '@/lib/booking/admin'
-import { TRIAL_PACKAGES, kstToday, trialBadge, type TrialCode, type TrialKind, type TrialPackageRow, type TrialUseRow } from '@/lib/booking/trial'
+import { TRIAL_PACKAGES, kstToday, pickTrialPackage, trialBadgeMany, trialCodes, trialCodeLabel, type TrialCode, type TrialKind, type TrialPackageRow, type TrialUseRow } from '@/lib/booking/trial'
 import { PaymentError, describePayment, rpc, type Payment, type PaymentMethod } from '@/lib/payments'
 
-const pkgLabel = (p: TrialPackageRow) => TRIAL_PACKAGES[p.package_code as TrialCode]?.label ?? p.package_code
+const pkgLabel = (p: TrialPackageRow) => trialCodeLabel(p.package_code)
 const useLabel = (u: TrialUseRow) => (u.kind === 'basic' ? '베이직' : `스페셜 - ${u.care_name}`)
 const remain = (p: TrialPackageRow) => `남은 베이직 ${p.basic_total - p.basic_used} · 스페셜 ${p.special_total - p.special_used}`
 
@@ -23,10 +23,25 @@ export async function registerTrial(customerId: number, code: TrialCode, usePrep
   return result
 }
 
+/** 여러 종류 한 번에 등록 — 종류마다 별도 패키지(각자 기간·결제). 중간에 실패하면 앞서 등록한 것 취소.
+    price 지정은 1종류일 때만 */
+export async function registerTrials(customerId: number, codes: unknown, usePrepaid: boolean, otherMethod: PaymentMethod | null, price?: number, payLater = false) {
+  const list = trialCodes(codes)
+  if (price !== undefined && list.length > 1) throw new PaymentError(400, '여러 패키지를 함께 등록할 때는 금액을 바꿀 수 없습니다')
+  const done: Awaited<ReturnType<typeof registerTrial>>[] = []
+  try {
+    for (const code of list) done.push(await registerTrial(customerId, code, usePrepaid, otherMethod, price, payLater))
+  } catch (e) {
+    for (const r of done.reverse()) await cancelTrial(r.package.id).catch(err => console.error('첫체험 등록 롤백 실패', err))
+    throw e
+  }
+  return { packages: done.map(r => r.package), payments: done.map(r => r.payment).filter((p): p is Payment => !!p) }
+}
+
 /** 미결제 첫체험권 결제 (예약과 연결하지 않음 — 가계부 '첫체험' 매출) */
 export async function payTrial(packageId: number, usePrepaid: boolean, otherMethod: PaymentMethod | null) {
   const { data: pkg } = await supabase.from('sh_shop_trial_packages').select('package_code').eq('id', packageId).maybeSingle()
-  const label = pkg ? (TRIAL_PACKAGES[pkg.package_code as TrialCode]?.label ?? pkg.package_code) : '첫체험'
+  const label = pkg ? trialCodeLabel(pkg.package_code) : '첫체험'
   const result = await rpc<{ package: TrialPackageRow; payment: Payment }>('sh_shop_trial_pay', {
     p_package_id: packageId, p_use_prepaid: usePrepaid, p_other_method: otherMethod, p_memo: `${label} 패키지`,
   })
@@ -113,13 +128,13 @@ export async function changeTrialPrice(packageId: number, price: number, otherMe
   return result
 }
 
-/** 고객별 유효 첫체험권 */
+/** 고객별 유효 첫체험권 (여러 개) */
 export async function activeTrialsFor(customerIds: number[]) {
-  const map = new Map<number, TrialPackageRow>()
+  const map = new Map<number, TrialPackageRow[]>()
   const ids = [...new Set(customerIds.filter(Boolean))]
   if (ids.length === 0) return map
-  const { data } = await supabase.from('sh_shop_trial_packages').select('*').in('customer_id', ids).eq('status', 'active')
-  for (const p of (data ?? []) as TrialPackageRow[]) if (p.customer_id) map.set(p.customer_id, p)
+  const { data } = await supabase.from('sh_shop_trial_packages').select('*').in('customer_id', ids).eq('status', 'active').order('expires_on')
+  for (const p of (data ?? []) as TrialPackageRow[]) if (p.customer_id) map.set(p.customer_id, [...(map.get(p.customer_id) ?? []), p])
   return map
 }
 
@@ -128,12 +143,18 @@ export async function withTrial<T extends { customer_id: number | null }>(rows: 
   const trials = await activeTrialsFor(rows.map(r => r.customer_id ?? 0))
   const today = kstToday()
   return rows.map(r => {
-    const p = r.customer_id ? trials.get(r.customer_id) : undefined
-    const badge = p ? trialBadge(p, today) : null
+    const pkgs = r.customer_id ? trials.get(r.customer_id) ?? [] : []
+    const badge = trialBadgeMany(pkgs, today)
+    const p = pickTrialPackage(pkgs, 'basic', today) ?? pickTrialPackage(pkgs, 'special', today) ?? pkgs[0]
     return {
       ...r,
       trial: p && badge
-        ? { package_id: p.id, basic_left: p.basic_total - p.basic_used, special_left: p.special_total - p.special_used, expires_on: p.expires_on, ...badge }
+        ? {
+            package_id: p.id,
+            basic_left: pkgs.reduce((n, x) => n + x.basic_total - x.basic_used, 0),
+            special_left: pkgs.reduce((n, x) => n + x.special_total - x.special_used, 0),
+            expires_on: p.expires_on, ...badge,
+          }
         : null,
     }
   })

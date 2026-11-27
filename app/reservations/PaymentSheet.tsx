@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { splitDeduction } from '@/lib/booking/prepaid'
-import { SPECIAL_CARES, TRIAL_PACKAGES, defaultTrialChoice, isTrialUnpaid, kstToday, trialStatus, type TrialCode, type TrialKind, type TrialPackageRow } from '@/lib/booking/trial'
+import { SPECIAL_CARES, TRIAL_PACKAGES, defaultTrialChoice, isTrialUnpaid, kstToday, pickTrialPackage, trialCodeLabel, trialStatus, trialStatusMany, type TrialCode, type TrialKind, type TrialPackageRow } from '@/lib/booking/trial'
 import { inReferralWindow, referralReward } from '@/lib/referral'
 
 type Method = 'card' | 'cash' | 'transfer'
@@ -27,16 +27,17 @@ export default function PaymentSheet({ reservation, onDone, onCancel }: {
   const [saving, setSaving] = useState(false)
   const [err, setErr] = useState('')
   // 첫체험 차감 — 켜면 결제 금액 0원(수정 가능), 끄면 원래 금액 복원
-  const [trialPkg, setTrialPkg] = useState<TrialPackageRow | null>(null)
+  const [trialPkgs, setTrialPkgs] = useState<TrialPackageRow[]>([]) // 유효 첫체험권 (종류별 1개씩 여러 개 가능)
   const [trialOn, setTrialOn] = useState(false)
   const [trialKind, setTrialKind] = useState<TrialKind>('basic')
   const [trialCare, setTrialCare] = useState('')
   const [amountBeforeTrial, setAmountBeforeTrial] = useState('')
-  // 미결제 첫체험권 — 이번에 함께 결제 (기본 켜짐)
-  const [payTrialNow, setPayTrialNow] = useState(true)
-  // 첫체험권 미등록 고객 — 이 화면에서 등록(미결제) 후 바로 차감
+  // 미결제 첫체험권 — 이번에 함께 결제 (기본 모두 결제, 끈 것만 기록)
+  const [skipPay, setSkipPay] = useState<number[]>([])
+  // 아직 없는 종류의 첫체험권 — 이 화면에서 등록(미결제) 후 바로 차감
   const [trialLoaded, setTrialLoaded] = useState(false)
   const [registering, setRegistering] = useState(false)
+  const [regCodes, setRegCodes] = useState<TrialCode[]>([]) // 함께 등록할 패키지 (여러 개 선택 가능)
 
   // 고객 선불 잔액 조회
   useEffect(() => {
@@ -56,7 +57,7 @@ export default function PaymentSheet({ reservation, onDone, onCancel }: {
     if (!reservation.customer_id) return
     fetch(`/api/customers/${reservation.customer_id}/trial`)
       .then(r => r.ok ? r.json() : null)
-      .then(d => { if (d?.package) setTrialPkg(d.package); if (d) setTrialLoaded(true) })
+      .then(d => { if (d?.packages) setTrialPkgs(d.packages); if (d) setTrialLoaded(true) })
   }, [reservation.customer_id])
 
   // 소개자 — 적용 기간이면 결제 총액의 10% 적립 안내
@@ -68,8 +69,14 @@ export default function PaymentSheet({ reservation, onDone, onCancel }: {
       .then(d => { if (d?.referrer) setReferral(d) })
   }, [reservation.customer_id])
 
-  const trialSt = trialPkg ? trialStatus(trialPkg, kstToday()) : null
+  const today = kstToday()
+  const trialSt = trialPkgs.length > 0 ? trialStatusMany(trialPkgs, today) : null
   const trialAvailable = !!trialSt && !trialSt.done
+  // 이번에 차감할 패키지 — 그 종류가 남은 것 중 만료 안 된 것, 만료일 빠른 순
+  const usePkg = trialOn ? pickTrialPackage(trialPkgs, trialKind, today) : null
+  const usePkgExpired = !!usePkg && trialStatus(usePkg, today).expired
+  const ownedCodes = new Set(trialPkgs.map(p => p.package_code))
+  const availCodes = (Object.keys(TRIAL_PACKAGES) as TrialCode[]).filter(c => !ownedCodes.has(c))
 
   const toggleTrial = (on: boolean, st = trialSt) => {
     if (!st) return
@@ -87,28 +94,32 @@ export default function PaymentSheet({ reservation, onDone, onCancel }: {
       setAmount(amountBeforeTrial || String(reservation.price ?? ''))
     }
   }
-  const registerTrial = async (code: TrialCode) => {
-    const d = TRIAL_PACKAGES[code]
-    if (!confirm(`${d.label}(${won(d.price)})을 등록하고 이번 시술에 차감할까요?
-첫체험권 금액은 이번 완료 처리에 함께 결제됩니다.`)) return
+  const registerTrial = async () => {
+    if (regCodes.length === 0) return
+    const defs = regCodes.map(c => TRIAL_PACKAGES[c])
+    const names = defs.map(d => `${d.label}(${won(d.price)})`).join(' + ')
+    if (!confirm(`${names}을 등록${trialOn ? '할까요?' : '하고 이번 시술에 차감할까요?'}
+${defs.length > 1 ? '종류마다 따로 등록되고 유효기간도 각각입니다.\n' : ''}첫체험권 금액은 이번 완료 처리에 함께 결제됩니다.`)) return
     setRegistering(true); setErr('')
     const res = await fetch(`/api/customers/${reservation.customer_id}/trial`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code, pay_later: true }),
+      body: JSON.stringify({ codes: regCodes, pay_later: true }),
     }).catch(() => null)
     const data = res ? await res.json().catch(() => null) : null
     setRegistering(false)
-    if (!res?.ok || !data?.package) { setErr(data?.error ?? '첫체험권 등록 실패'); return }
-    setTrialPkg(data.package)
-    setPayTrialNow(true)
-    toggleTrial(true, trialStatus(data.package, kstToday()))
+    if (!res?.ok || !data?.packages) { setErr(data?.error ?? '첫체험권 등록 실패'); return }
+    const next = [...trialPkgs, ...(data.packages as TrialPackageRow[])]
+    setTrialPkgs(next)
+    setRegCodes([])
+    if (!trialOn) toggleTrial(true, trialStatusMany(next, today))
   }
   const trialLabel = trialKind === 'basic' ? '베이직' : `스페셜${trialCare ? ` - ${trialCare}` : ''}`
 
   const value = Number(amount) || 0
-  const trialUnpaid = !!trialPkg && isTrialUnpaid(trialPkg)
-  const trialDue = trialUnpaid && payTrialNow && trialPkg ? trialPkg.price : 0
+  const unpaidPkgs = trialPkgs.filter(p => isTrialUnpaid(p))
+  const payPkgs = unpaidPkgs.filter(p => !skipPay.includes(p.id))
+  const trialDue = payPkgs.reduce((n, p) => n + p.price, 0)
   const total = value + trialDue
   const split = usePrepaid && balance ? splitDeduction(total, balance.cash, balance.bonus) : { cash: 0, bonus: 0, other: total }
   const hasBalance = !!balance && balance.cash + balance.bonus > 0
@@ -117,15 +128,16 @@ export default function PaymentSheet({ reservation, onDone, onCancel }: {
   const submit = async () => {
     if (amount === '' || value < 0) { setErr('결제 금액을 입력하세요'); return }
     if (trialOn && trialKind === 'special' && !trialCare) { setErr('첫체험 스페셜 케어 시술을 선택하세요'); return }
-    if (trialOn && trialSt?.expired && !confirm('만료된 첫체험권입니다. 그래도 차감할까요?')) return
+    if (trialOn && !usePkg) { setErr('차감할 첫체험권이 없습니다'); return }
+    if (trialOn && usePkgExpired && !confirm('만료된 첫체험권입니다. 그래도 차감할까요?')) return
     setSaving(true); setErr('')
     const res = await fetch(`/api/reservations/${reservation.id}/complete`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         amount: value, use_prepaid: usePrepaid && hasBalance, other_method: split.other > 0 ? method : null, memo: memo || null,
-        ...(trialOn && trialPkg ? { trial: { package_id: trialPkg.id, kind: trialKind, care_name: trialKind === 'special' ? trialCare : null } } : {}),
-        ...(trialDue > 0 && trialPkg ? { trial_payment: { package_id: trialPkg.id } } : {}),
+        ...(trialOn && usePkg ? { trial: { package_id: usePkg.id, kind: trialKind, care_name: trialKind === 'special' ? trialCare : null } } : {}),
+        ...(payPkgs.length > 0 ? { trial_payment: { package_ids: payPkgs.map(p => p.id) } } : {}),
       }),
     })
     const data = await res.json()
@@ -149,7 +161,7 @@ export default function PaymentSheet({ reservation, onDone, onCancel }: {
         <p className="text-xs text-gray-500">{reservation.customer_name} · {reservation.product_name ?? '시술'}</p>
         {err && <p className="text-xs text-red-500 bg-red-50 rounded-lg px-3 py-2">{err}</p>}
 
-        {trialAvailable && trialSt && trialPkg && (
+        {trialAvailable && trialSt && (
           <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-3 space-y-2">
             <label className="flex items-center justify-between">
               <span className="text-xs font-700 text-amber-800">
@@ -181,39 +193,57 @@ export default function PaymentSheet({ reservation, onDone, onCancel }: {
                     ))}
                   </div>
                 )}
+                {trialPkgs.length > 1 && usePkg && (
+                  <p className="text-[11px] text-amber-700">→ {trialCodeLabel(usePkg.package_code)}에서 차감 (~{usePkg.expires_on.replaceAll('-', '.')}{usePkgExpired ? ' · 만료' : ''})</p>
+                )}
                 <p className="text-[11px] text-amber-700">첫체험권은 이미 결제된 상품이라 결제 금액을 0원으로 바꿨어요. 추가 비용이 있으면 금액을 고쳐 주세요.</p>
               </>
             )}
           </div>
         )}
 
-        {reservation.customer_id && trialLoaded && !trialPkg && (
+        {reservation.customer_id && trialLoaded && availCodes.length > 0 && (
           <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-3 space-y-2">
-            <p className="text-xs font-700 text-amber-800">🎁 첫체험권 등록 후 사용</p>
+            <p className="text-xs font-700 text-amber-800">
+              🎁 첫체험권 {trialPkgs.length > 0 ? '추가 등록' : '등록 후 사용'}
+              {availCodes.length > 1 && <span className="font-normal text-amber-600"> (여러 개 선택 가능)</span>}
+            </p>
             <div className="flex gap-1.5">
-              {(Object.keys(TRIAL_PACKAGES) as TrialCode[]).map(code => {
+              {availCodes.map(code => {
                 const d = TRIAL_PACKAGES[code]
+                const on = regCodes.includes(code)
                 return (
-                  <button key={code} type="button" disabled={registering} onClick={() => registerTrial(code)}
-                    className="flex-1 py-1.5 rounded-lg text-xs font-600 border disabled:opacity-40" style={{ color: '#a5624a', borderColor: '#f3e6de', background: '#fff' }}>
-                    {d.label} {won(d.price)}
-                    <span className="block text-[9px] text-amber-600">베이직 {d.basic} + 스페셜 {d.special} · {d.months}개월</span>
+                  <button key={code} type="button" disabled={registering} aria-pressed={on}
+                    onClick={() => setRegCodes(cs => on ? cs.filter(c => c !== code) : [...cs, code])}
+                    className="flex-1 py-1.5 rounded-lg text-xs font-600 border disabled:opacity-40"
+                    style={on ? { background: '#bc7659', color: '#fff', borderColor: '#bc7659' } : { color: '#a5624a', borderColor: '#f3e6de', background: '#fff' }}>
+                    {on ? '✓ ' : ''}{d.label} {won(d.price)}
+                    <span className={`block text-[9px] ${on ? 'text-white/80' : 'text-amber-600'}`}>베이직 {d.basic} + 스페셜 {d.special} · {d.months}개월</span>
                   </button>
                 )
               })}
             </div>
+            {regCodes.length > 0 && (
+              <button type="button" disabled={registering} onClick={registerTrial}
+                className="w-full py-2 rounded-lg text-xs font-700 text-white disabled:opacity-40" style={{ background: '#bc7659' }}>
+                {registering ? '등록 중...' : `${regCodes.map(c => TRIAL_PACKAGES[c].label).join(' + ')} 등록 · ${won(regCodes.reduce((n, c) => n + TRIAL_PACKAGES[c].price, 0))}`}
+              </button>
+            )}
           </div>
         )}
 
-        {trialUnpaid && trialPkg && (
-          <label className="flex items-center justify-between rounded-xl border border-amber-300 bg-amber-50 p-3">
-            <span className="text-xs font-700 text-amber-800">
-              💳 첫체험권 미결제 {won(trialPkg.price)}
-              <span className="block text-[11px] font-normal text-amber-700">{payTrialNow ? '이번에 함께 결제합니다' : '이번엔 결제하지 않음 (첫체험 카드에서 나중에 결제)'}</span>
-            </span>
-            <input type="checkbox" checked={payTrialNow} onChange={e => setPayTrialNow(e.target.checked)} className="w-4 h-4 accent-[#bc7659]" />
-          </label>
-        )}
+        {unpaidPkgs.map(p => {
+          const payNow = !skipPay.includes(p.id)
+          return (
+            <label key={p.id} className="flex items-center justify-between rounded-xl border border-amber-300 bg-amber-50 p-3">
+              <span className="text-xs font-700 text-amber-800">
+                💳 {trialCodeLabel(p.package_code)} 미결제 {won(p.price)}
+                <span className="block text-[11px] font-normal text-amber-700">{payNow ? '이번에 함께 결제합니다' : '이번엔 결제하지 않음 (첫체험 카드에서 나중에 결제)'}</span>
+              </span>
+              <input type="checkbox" checked={payNow} onChange={e => setSkipPay(ids => e.target.checked ? ids.filter(i => i !== p.id) : [...ids, p.id])} className="w-4 h-4 accent-[#bc7659]" />
+            </label>
+          )
+        })}
 
         <div>
           <label className={lbl}>{trialDue > 0 ? '시술 결제 금액 (원)' : '결제 금액 (원)'}</label>

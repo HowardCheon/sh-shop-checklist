@@ -45,6 +45,19 @@ export function trialPackage(code: unknown) {
   return { code: code as TrialCode, ...TRIAL_PACKAGES[code as TrialCode] }
 }
 
+/** 한 번에 등록할 패키지 목록 검증 — 종류별 1개, 표준 순서로 정렬 */
+export function trialCodes(codes: unknown): TrialCode[] {
+  const list = Array.isArray(codes) ? codes : [codes]
+  if (list.length === 0) throw new BookingError('INVALID_INPUT', '첫체험 패키지 종류가 올바르지 않습니다.')
+  const picked = list.map(c => trialPackage(c).code)
+  if (new Set(picked).size !== picked.length) throw new BookingError('INVALID_INPUT', '같은 첫체험 패키지를 중복 선택했습니다.')
+  return (Object.keys(TRIAL_PACKAGES) as TrialCode[]).filter(c => picked.includes(c))
+}
+
+/** package_code → 표시 이름 */
+export const trialCodeLabel = (code: string) =>
+  Object.hasOwn(TRIAL_PACKAGES, code) ? TRIAL_PACKAGES[code as TrialCode].label : code
+
 export function validateUse(kind: unknown, careName: unknown): { kind: TrialKind; careName: string | null } {
   if (kind === 'basic') return { kind, careName: null }
   if (kind !== 'special') throw new BookingError('INVALID_INPUT', '사용 종류가 올바르지 않습니다.')
@@ -90,4 +103,35 @@ export function defaultTrialChoice(productName: string | null): { kind: 'basic' 
   if (productName.includes('베이직')) return { kind: 'basic' }
   const hit = CARE_KEYWORDS.find(([k]) => productName.includes(k))
   return hit ? { kind: 'special', care: hit[1] } : null
+}
+
+type StatusPkg = Pick<TrialPackageRow, 'basic_total' | 'special_total' | 'basic_used' | 'special_used' | 'expires_on'>
+
+/** 여러 패키지 합계 — 남은 횟수 합, 만료는 남은 횟수가 있는 패키지가 모두 만료일 때 */
+export function trialStatusMany(pkgs: StatusPkg[], today: string) {
+  const sts = pkgs.map(p => trialStatus(p, today))
+  const live = sts.filter(s => !s.done)
+  return {
+    basicLeft: sts.reduce((n, s) => n + s.basicLeft, 0),
+    specialLeft: sts.reduce((n, s) => n + s.specialLeft, 0),
+    expired: live.length > 0 && live.every(s => s.expired),
+    done: live.length === 0,
+  }
+}
+
+/** 차감할 패키지 고르기 — 그 종류가 남은 것 중 만료 안 된 것 우선, 만료일 빠른 순 */
+export function pickTrialPackage<T extends StatusPkg>(pkgs: T[], kind: TrialKind, today: string): T | null {
+  const left = (p: T) => (kind === 'basic' ? p.basic_total - p.basic_used : p.special_total - p.special_used)
+  const cands = pkgs.filter(p => left(p) > 0)
+  cands.sort((a, b) => Number(trialStatus(a, today).expired) - Number(trialStatus(b, today).expired) || a.expires_on.localeCompare(b.expires_on))
+  return cands[0] ?? null
+}
+
+/** 예약 배지 (패키지 여러 개 합산) — 남은 횟수 없고 미결제도 없으면 null */
+export function trialBadgeMany(pkgs: (StatusPkg & Partial<Pick<TrialPackageRow, 'price' | 'payment_id'>>)[], today: string) {
+  if (pkgs.length === 0) return null
+  const st = trialStatusMany(pkgs, today)
+  const unpaid = pkgs.some(p => isTrialUnpaid(p))
+  if (st.done && !unpaid) return null
+  return { label: st.done ? '첫체험 미결제' : `첫체험 B${st.basicLeft}·S${st.specialLeft}`, expired: st.expired, unpaid }
 }
