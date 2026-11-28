@@ -13,6 +13,22 @@ import { NaverAuthError, NaverPartnerApi, bitIndex } from './partner-api'
 export const SYNC_DAYS = 60
 const ALERT_EVERY_MS = 12 * 3600_000
 
+/** 로그인 만료 알림 — 알림만 보고 따라 할 수 있게 */
+export const NAVER_RELOGIN_MESSAGE = [
+  '⚠️ <b>네이버 예약 칸 자동 마감 중단 — 재로그인 필요</b>',
+  '홈페이지·관리자 예약 시간을 네이버 예약에서 자동으로 막으려면 원장님 네이버 계정(coffe4685) 로그인이 필요한데, 로그인이 만료됐습니다.',
+  '',
+  '<b>다시 로그인하는 방법</b> (PC에서)',
+  '1. 터미널을 열고 아래 두 줄 실행',
+  '<code>cd C:\\ai\\sh_shop_check</code>',
+  '<code>node scripts/naver-login.mjs</code>',
+  '2. Chrome 창이 뜨면 coffe4685 로 로그인 (<b>로그인 상태 유지</b> 체크)',
+  '3. 터미널에 "저장 완료"가 나오면 끝 — 창은 자동으로 닫히고, 5분 안에 자동 마감이 다시 동작합니다',
+  '',
+  '그동안은 네이버 파트너센터 → 예약 → 간단예약관리에서 홈페이지 예약 시간 칸을 직접 꺼 주세요.',
+  '(이 알림은 다시 로그인할 때까지 12시간마다 옵니다)',
+].join('\n')
+
 export type DayPlan = { bits: string; close: string[]; reopen: string[]; managed: string[] }
 
 /** 하루치 계획 — bits: 현재 네이버 상태, desired: 막혀야 할 칸, managed: 우리가 닫아 둔 칸 */
@@ -134,9 +150,7 @@ export async function syncNaverSlots(opts: { days?: number; now?: Date; dryRun?:
     await supabase.from('sh_shop_naver_session')
       .update({ error: message.slice(0, 300), ...(alertDue ? { alerted_at: new Date().toISOString() } : {}) }).eq('id', 1)
     if (alertDue) {
-      await sendTelegramToAdmin(auth
-        ? '⚠️ <b>네이버 예약 칸 자동 마감 중단</b>\n네이버 로그인이 만료됐습니다. PC에서 <code>node scripts/naver-login.mjs</code> 실행 후 다시 로그인해 주세요.\n그동안은 간단예약관리에서 칸을 직접 꺼 주세요.'
-        : `⚠️ <b>네이버 예약 칸 자동 마감 오류</b>\n${message.slice(0, 200)}`)
+      await sendTelegramToAdmin(auth ? NAVER_RELOGIN_MESSAGE : `⚠️ <b>네이버 예약 칸 자동 마감 오류</b>\n${message.slice(0, 200)}\n\n그동안은 네이버 파트너센터 → 예약 → 간단예약관리에서 홈페이지 예약 시간 칸을 직접 꺼 주세요.`)
     }
     return { status: auth ? 'auth_error' : 'error', error: message }
   }
