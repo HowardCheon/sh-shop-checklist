@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { supabase } from '@/lib/supabase'
 import { candidateTimes } from '@/lib/booking/rules'
 import { isValidDate } from '@/lib/booking/time'
+import { syncNaverSlotsLater } from '@/lib/naver/slot-sync'
 
 /* 관리자 휴무시간 — 날짜별 30분 칸. GET ?date= → { date, times } */
 export async function GET(req: NextRequest) {
@@ -14,6 +15,7 @@ export async function GET(req: NextRequest) {
 
 /* PUT { date, times: ['14:00', ...] } — 그날 휴무시간을 통째로 교체 */
 export async function PUT(req: NextRequest) {
+  syncNaverSlotsLater() // 네이버 예약 칸 맞추기 (응답 후)
   const body = await req.json().catch(() => null)
   const date = body?.date
   const times: unknown = body?.times

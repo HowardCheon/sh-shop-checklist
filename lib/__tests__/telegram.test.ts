@@ -77,8 +77,8 @@ describe('newReservationMessage', () => {
     expect(text).toContain('요청사항: 첫 방문입니다')
     expect(text).not.toContain('네이버')
   })
-  it('네이버 끌 칸이 있으면 안내 줄 추가', () => {
-    expect(newReservationMessage({ ...base, naverSlots: ['13:30', '14:00'] })).toContain('🔒 네이버 간단예약관리에서 끄기: 13:30 · 14:00')
+  it('네이버 칸 자동 마감 결과가 있으면 줄 추가', () => {
+    expect(newReservationMessage({ ...base, naverNote: '🔒 네이버 칸 자동 마감: 2026-12-01 13:00' })).toContain('🔒 네이버 칸 자동 마감: 2026-12-01 13:00')
   })
   it('비회원·신규, 요청사항 없음', () => {
     const text = newReservationMessage({ ...base, isMember: false, newCustomer: true, price: 80000, message: null })

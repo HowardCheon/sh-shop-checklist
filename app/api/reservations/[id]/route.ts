@@ -4,6 +4,7 @@ import { blockTimes, findClosedOverlap, findConflict, linkCustomer, recordCustom
 import { voidReservationPayments, adjustPayment, paymentErrorResponse, type PaymentMethod } from '@/lib/payments'
 import { cancelReservationTrialUses, withTrial } from '@/lib/trial'
 import { isoToKst } from '@/lib/booking/time'
+import { syncNaverSlotsLater } from '@/lib/naver/slot-sync'
 
 const METHODS: PaymentMethod[] = ['card', 'cash', 'transfer']
 
@@ -19,6 +20,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
 }
 
 export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  syncNaverSlotsLater() // 네이버 예약 칸 맞추기 (응답 후)
   const { id } = await params
   const body = await req.json()
   const { customer_name, customer_phone, customer_id, product_id, product_name, duration_min, start_at, price, memo, status, payment_method } = body
@@ -136,6 +138,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
 }
 
 export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  syncNaverSlotsLater() // 네이버 예약 칸 맞추기 (응답 후)
   const { id } = await params
   const { data: existing } = await supabase.from('sh_shop_reservations').select('*').eq('id', id).single()
   // 완료 예약은 결제·첫체험 차감이 연결돼 있어 바로 삭제하지 않음 — 취소하면 자동 복원된 뒤 삭제

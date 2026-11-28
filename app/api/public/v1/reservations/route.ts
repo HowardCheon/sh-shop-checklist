@@ -2,7 +2,7 @@ import { NextRequest, after } from 'next/server'
 import { publicApi, readJson } from '@/lib/public-api'
 import { createReservation, listReservations } from '@/lib/booking/service'
 import { normalizePhone } from '@/lib/booking/phone'
-import { naverSlotsToClose } from '@/lib/booking/rules'
+import { syncNaverSlots, syncSummary } from '@/lib/naver/slot-sync'
 import { newReservationMessage, sendTelegram } from '@/lib/telegram'
 
 /* 예정된 예약 목록 — ?name=&phone= (둘 다 일치해야 조회) */
@@ -18,9 +18,9 @@ export const GET = publicApi(async (req: NextRequest) => ({
 export const POST = publicApi(async (req: NextRequest) => {
   const body = await readJson(req)
   const r = await createReservation(body)
-  // 예약 성공 시에만, 응답을 보낸 뒤 텔레그램 알림방으로 알림 (+ 관리자 앱에서 바로 여는 버튼)
+  // 예약 성공 시에만, 응답을 보낸 뒤 네이버 칸을 맞추고 텔레그램 알림방으로 알림 (+ 관리자 앱에서 바로 여는 버튼)
   const adminUrl = process.env.ADMIN_BASE_URL || req.nextUrl.origin
-  after(() => sendTelegram(newReservationMessage({
+  after(async () => sendTelegram(newReservationMessage({
     name: r.customer_name,
     phone: normalizePhone(body.phone),
     date: r.date,
@@ -32,8 +32,7 @@ export const POST = publicApi(async (req: NextRequest) => {
     isMember: r.is_member,
     newCustomer: r.new_customer,
     message: r.message,
-    // 네이버 예약을 열면 NAVER_BOOKING_SYNC=on — 네이버 쪽 칸을 닫으라고 안내
-    naverSlots: process.env.NAVER_BOOKING_SYNC === 'on' ? naverSlotsToClose(r.date, r.start_time, r.program.duration_min ?? 0) : undefined,
+    naverNote: syncSummary(await syncNaverSlots()),
   }),{ text: '📋 예약 확인하기', url: `${adminUrl}/?date=${r.date}&open=${r.id}` }))
   return r
 }, 201)

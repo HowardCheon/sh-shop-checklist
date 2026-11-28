@@ -33,15 +33,25 @@ export function candidateTimes(date: string): string[] {
 export const NAVER_MIN_SERVICE_MIN = 50
 export const NAVER_SLOT_MIN = 60
 export function naverSlotsToClose(date: string, time: string, durationMin: number): string[] {
+  const start = minutesOf(time)
+  return naverSlotsForRange(date, start, start + durationMin + BUFFER_MIN)
+}
+
+/** 막힌 구간 [startMin, endMin) (그날 0시부터 분) 과 겹치는 네이버 칸 — 예약 블록·휴무시간 공통 */
+export function naverSlotsForRange(date: string, startMin: number, endMin: number): string[] {
   const hours = businessHours(date)
   if (!hours) return []
-  const start = minutesOf(time)
-  const end = start + durationMin + BUFFER_MIN
   const slots: string[] = []
   for (let m = minutesOf(hours.open); m + NAVER_SLOT_MIN <= minutesOf(hours.close); m += NAVER_SLOT_MIN) {
-    if (m < end && m + NAVER_MIN_SERVICE_MIN + BUFFER_MIN > start) slots.push(timeOf(m))
+    if (m < endMin && m + NAVER_MIN_SERVICE_MIN + BUFFER_MIN > startMin) slots.push(timeOf(m))
   }
   return slots
+}
+
+/** 그날 네이버 칸 전체 (휴무일이면 빈 배열) */
+export function naverAllSlots(date: string): string[] {
+  const hours = businessHours(date)
+  return hours ? naverSlotsForRange(date, 0, 24 * 60) : []
 }
 
 /** 시작 시각이 규칙상 불가능하면 오류를, 가능하면 null 을 반환 (휴무일 테이블은 호출측에서 확인) */

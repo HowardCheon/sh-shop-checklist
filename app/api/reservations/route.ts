@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { supabase } from '@/lib/supabase'
 import { blockTimes, findClosedOverlap, findConflict, linkCustomer, recordCustomerHistory } from '@/lib/booking/admin'
 import { withTrial } from '@/lib/trial'
+import { syncNaverSlotsLater } from '@/lib/naver/slot-sync'
 
 /* 시작/종료 기준으로 날짜 범위 조회 */
 export async function GET(req: NextRequest) {
@@ -23,6 +24,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  syncNaverSlotsLater() // 네이버 예약 칸 맞추기 (응답 후)
   const body = await req.json()
   const { customer_name, customer_phone, customer_id, product_id, product_name, duration_min, start_at, price, memo } = body
 

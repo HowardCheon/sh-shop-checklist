@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabase } from '@/lib/supabase'
 import { isValidDate } from '@/lib/booking/time'
+import { syncNaverSlotsLater } from '@/lib/naver/slot-sync'
 
 /* 휴무일 조회 — ?from=YYYY-MM-DD&to=YYYY-MM-DD */
 export async function GET(req: NextRequest) {
@@ -16,6 +17,7 @@ export async function GET(req: NextRequest) {
 
 /* 휴무일 지정 — { date, reason } */
 export async function POST(req: NextRequest) {
+  syncNaverSlotsLater() // 네이버 예약 칸 맞추기 (응답 후)
   const { date, reason } = await req.json()
   if (!isValidDate(date)) return NextResponse.json({ error: '날짜 형식 오류' }, { status: 400 })
   const { data, error } = await supabase
@@ -29,6 +31,7 @@ export async function POST(req: NextRequest) {
 
 /* 휴무일 해제 — ?date=YYYY-MM-DD */
 export async function DELETE(req: NextRequest) {
+  syncNaverSlotsLater() // 네이버 예약 칸 맞추기 (응답 후)
   const date = req.nextUrl.searchParams.get('date')
   if (!isValidDate(date)) return NextResponse.json({ error: '날짜 형식 오류' }, { status: 400 })
   const { error } = await supabase.from('sh_shop_closed_dates').delete().eq('date', date)
