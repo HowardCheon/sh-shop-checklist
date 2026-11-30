@@ -52,13 +52,20 @@ export function planDay(bits: string, desired: Iterable<string>, managed: Iterab
   return { bits: b.join(''), close, reopen, managed: [...keep].sort() }
 }
 
-type Range = { date: string; start: number; end: number }
+/** own: 네이버 예약 자신의 시술 구간 [start, end) — 이 칸은 네이버가 재고로 관리하므로 닫지 않는다
+ *  (닫으면 원장님이 확정할 때 '판매마감으로 예약 확정에 실패' 오류) */
+type Range = { date: string; start: number; end: number; own?: { start: number; end: number } }
 
-/** 예약 블록 [start_at, block_end_at) → 날짜별 분 구간 */
-export function reservationRange(startAt: string, blockEndAt: string): Range {
+/** 예약 블록 [start_at, block_end_at) → 날짜별 분 구간. 네이버 예약이면 endAt(시술 끝)까지를 own 으로 */
+export function reservationRange(startAt: string, blockEndAt: string, naverEndAt?: string): Range {
   const s = isoToKst(startAt)
   const e = isoToKst(blockEndAt)
-  return { date: s.date, start: minutesOf(s.time), end: e.date === s.date ? minutesOf(e.time) : 24 * 60 }
+  const r: Range = { date: s.date, start: minutesOf(s.time), end: e.date === s.date ? minutesOf(e.time) : 24 * 60 }
+  if (naverEndAt) {
+    const ne = isoToKst(naverEndAt)
+    r.own = { start: r.start, end: ne.date === s.date ? minutesOf(ne.time) : 24 * 60 }
+  }
+  return r
 }
 
 /** 날짜별 막혀야 할 네이버 칸 */
@@ -70,7 +77,10 @@ export function desiredSlots(ranges: Range[], closedTimes: { date: string; time:
     slots.forEach(s => set.add(s))
     out.set(date, set)
   }
-  for (const r of ranges) add(r.date, naverSlotsForRange(r.date, r.start, r.end))
+  for (const r of ranges) {
+    const slots = naverSlotsForRange(r.date, r.start, r.end)
+    add(r.date, r.own ? slots.filter(t => minutesOf(t) < r.own!.start || minutesOf(t) >= r.own!.end) : slots)
+  }
   for (const c of closedTimes) add(c.date, naverSlotsForRange(c.date, minutesOf(c.time), minutesOf(c.time) + 30))
   for (const d of closedDates) add(d, naverAllSlots(d))
   return out
@@ -93,7 +103,7 @@ export async function syncNaverSlots(opts: { days?: number; now?: Date; dryRun?:
 
   try {
     const [resv, slots, dates, managedRows] = await Promise.all([
-      supabase.from('sh_shop_reservations').select('start_at, block_end_at').neq('status', 'cancelled')
+      supabase.from('sh_shop_reservations').select('start_at, end_at, block_end_at, source').neq('status', 'cancelled')
         .gte('start_at', kstToIso(today, '00:00')).lt('start_at', kstToIso(addDays(last, 1), '00:00')),
       supabase.from('sh_shop_closed_slots').select('date, time').gte('date', today).lte('date', last),
       supabase.from('sh_shop_closed_dates').select('date').gte('date', today).lte('date', last),
@@ -102,7 +112,7 @@ export async function syncNaverSlots(opts: { days?: number; now?: Date; dryRun?:
     for (const r of [resv, slots, dates, managedRows]) if (r.error) throw new Error(`DB 조회 실패: ${r.error.message}`)
 
     const desired = desiredSlots(
-      (resv.data ?? []).map(r => reservationRange(r.start_at, r.block_end_at)),
+      (resv.data ?? []).map(r => reservationRange(r.start_at, r.block_end_at, r.source === 'naver' ? r.end_at : undefined)),
       slots.data ?? [],
       (dates.data ?? []).map(d => d.date),
     )

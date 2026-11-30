@@ -68,6 +68,17 @@ describe('desiredSlots', () => {
     expect([...d.get('2026-12-02')!]).toEqual(['10:00'])   // 10:30~11:00 휴무 → 10시 칸 (11시 칸은 50분 시술이면 안 겹침)
     expect([...d.get('2026-12-03')!]).toEqual(naverAllSlots('2026-12-03'))
   })
+  it('네이버 예약은 자기 시술 칸을 닫지 않음 (확정 실패 방지)', () => {
+    // 월 19:00~19:50 네이버 예약 → 19시 칸은 네이버가 관리
+    const one = reservationRange('2026-11-30T10:00:00.000Z', '2026-11-30T11:00:00.000Z', '2026-11-30T10:50:00.000Z')
+    expect(desiredSlots([one], [], []).get('2026-11-30')).toBeUndefined()
+    // 화 10:00~11:20 네이버 예약 → 10·11시 칸 모두 자기 칸
+    const two = reservationRange('2026-12-01T01:00:00.000Z', '2026-12-01T02:30:00.000Z', '2026-12-01T02:20:00.000Z')
+    expect(desiredSlots([two], [], []).get('2026-12-01')).toBeUndefined()
+    // 같은 날 홈페이지 예약이 그 칸을 막아야 하면 닫음
+    const web = reservationRange('2026-12-01T01:00:00.000Z', '2026-12-01T02:30:00.000Z')
+    expect([...desiredSlots([two, web], [], []).get('2026-12-01')!]).toEqual(['10:00', '11:00'])
+  })
   it('토요일은 16시 칸까지, 일요일은 없음', () => {
     expect(naverAllSlots('2026-12-05').at(-1)).toBe('16:00')
     expect(naverAllSlots('2026-12-06')).toEqual([])
