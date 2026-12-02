@@ -5,8 +5,8 @@ export type TrialKind = 'basic' | 'special'
 
 /** 첫체험 패키지 (홈페이지 오픈 이벤트 기준) */
 export const TRIAL_PACKAGES: Record<TrialCode, { label: string; price: number; basic: number; special: number; months: number }> = {
-  trial2: { label: '첫체험 2회', price: 99000, basic: 1, special: 1, months: 1 },
-  trial4: { label: '첫체험 4회', price: 219000, basic: 1, special: 3, months: 3 },
+  trial2: { label: '첫체험 2회', price: 109000, basic: 1, special: 1, months: 1 },
+  trial4: { label: '첫체험 4회', price: 249000, basic: 1, special: 3, months: 3 },
 }
 
 /** 시술 완료 한 번에 차감할 수 있는 첫체험 최대 개수 (시술 2개 동시) */

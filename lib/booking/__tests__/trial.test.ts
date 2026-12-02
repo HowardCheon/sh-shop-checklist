@@ -5,8 +5,8 @@ const pkg = { basic_total: 1, special_total: 3, basic_used: 0, special_used: 1, 
 
 describe('trialPackage', () => {
   it('코드별 구성·가격', () => {
-    expect(trialPackage('trial2')).toMatchObject({ code: 'trial2', price: 99000, basic: 1, special: 1, months: 1 })
-    expect(trialPackage('trial4')).toMatchObject({ code: 'trial4', price: 219000, basic: 1, special: 3, months: 3 })
+    expect(trialPackage('trial2')).toMatchObject({ code: 'trial2', price: 109000, basic: 1, special: 1, months: 1 })
+    expect(trialPackage('trial4')).toMatchObject({ code: 'trial4', price: 249000, basic: 1, special: 3, months: 3 })
   })
   it('잘못된 코드는 INVALID_INPUT', () => {
     for (const c of ['trial3', 'toString', '', null, 4]) expect(() => trialPackage(c)).toThrow(/패키지/)
