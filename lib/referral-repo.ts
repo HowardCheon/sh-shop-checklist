@@ -3,6 +3,7 @@ import { supabase } from '@/lib/supabase'
 import { isoToKst } from '@/lib/booking/time'
 import { recordCustomerHistory } from '@/lib/booking/admin'
 import { rpc } from '@/lib/payments'
+import { trialPaymentMap } from '@/lib/trial'
 import { referralWindow } from '@/lib/referral'
 
 type Named = { id: number; name: string }
@@ -11,14 +12,10 @@ type Named = { id: number; name: string }
 async function firstServiceDates(customerIds: number[]) {
   const first = new Map<number, string>()
   if (!customerIds.length) return first
-  const [pays, trials] = await Promise.all([
-    supabase.from('sh_shop_payments').select('id, customer_id, created_at, reservation:sh_shop_reservations(start_at)')
-      .in('customer_id', customerIds).eq('status', 'paid'),
-    supabase.from('sh_shop_trial_packages').select('payment_id').in('customer_id', customerIds).not('payment_id', 'is', null),
-  ])
+  const pays = await supabase.from('sh_shop_payments').select('id, customer_id, created_at, reservation:sh_shop_reservations(start_at)')
+    .in('customer_id', customerIds).eq('status', 'paid')
   if (pays.error) throw pays.error
-  if (trials.error) throw trials.error
-  const trialPay = new Set((trials.data ?? []).map(t => t.payment_id))
+  const trialPay = new Set((await trialPaymentMap((pays.data ?? []).map(p => p.id))).keys()) // 패키지 결제 + 업그레이드 차액 결제
   for (const p of pays.data ?? []) {
     const resv = (Array.isArray(p.reservation) ? p.reservation[0] : p.reservation) as { start_at: string } | null
     const date = resv ? isoToKst(resv.start_at).date : trialPay.has(p.id) ? isoToKst(p.created_at).date : null

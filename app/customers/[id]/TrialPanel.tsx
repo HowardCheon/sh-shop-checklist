@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { splitDeduction } from '@/lib/booking/prepaid'
-import { TRIAL_PACKAGES, SPECIAL_CARES, trialCodeLabel, isTrialUnpaid, kstToday, trialStatus, type TrialCode, type TrialPackageRow, type TrialUseRow } from '@/lib/booking/trial'
+import { TRIAL_PACKAGES, SPECIAL_CARES, trialCodeLabel, isTrialUnpaid, kstToday, trialStatus, trialUpgradeOption, type TrialCode, type TrialPackageRow, type TrialUpgradeRow, type TrialUseRow } from '@/lib/booking/trial'
 import { fmtDate, fmtPrice } from '../customer-utils'
 
 type Method = 'card' | 'cash' | 'transfer'
@@ -21,6 +21,7 @@ type PayInput = { usePrepaid: boolean; method: Method }
 export default function TrialPanel({ customerId, refreshKey, onChanged }: { customerId: number; refreshKey: number; onChanged: () => void }) {
   const [pkgs, setPkgs] = useState<TrialPackageRow[]>([])
   const [uses, setUses] = useState<TrialUseRow[]>([])
+  const [upgrades, setUpgrades] = useState<TrialUpgradeRow[]>([])
   const [balance, setBalance] = useState({ cash: 0, bonus: 0 })
   const [loaded, setLoaded] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
@@ -34,6 +35,7 @@ export default function TrialPanel({ customerId, refreshKey, onChanged }: { cust
     const data = await res.json()
     setPkgs(data.packages)
     setUses(data.uses)
+    setUpgrades(data.upgrades ?? [])
     setBalance({ cash: data.balance.prepaid_cash, bonus: data.balance.prepaid_bonus })
     setLoaded(true)
   }, [customerId])
@@ -183,7 +185,8 @@ export default function TrialPanel({ customerId, refreshKey, onChanged }: { cust
     <div className="bg-white/85 rounded-2xl border border-brand-100 p-3 mb-4">
       {err && <p className="text-xs text-red-500 bg-red-50 rounded-lg px-3 py-2 mb-2">{err}</p>}
       {pkgs.map((pkg, i) => (
-        <PackageCard key={pkg.id} pkg={pkg} uses={uses.filter(u => u.package_id === pkg.id)} first={i === 0} ctx={{ busy, post, payFields, payBody, inp, chip }} />
+        <PackageCard key={pkg.id} pkg={pkg} uses={uses.filter(u => u.package_id === pkg.id)} upgrades={upgrades.filter(u => u.package_id === pkg.id)}
+          upgradeOpt={trialUpgradeOption(pkg, owned)} first={i === 0} ctx={{ busy, post, payFields, payBody, inp, chip }} />
       ))}
       {registerBox}
     </div>
@@ -199,8 +202,10 @@ type Ctx = {
   chip: (on: boolean) => string
 }
 
-/* 등록된 패키지 1개 — 남은 횟수 / 결제 / 사용 / 내역 / 등록 취소 */
-function PackageCard({ pkg, uses, first, ctx }: { pkg: TrialPackageRow; uses: TrialUseRow[]; first: boolean; ctx: Ctx }) {
+/* 등록된 패키지 1개 — 남은 횟수 / 결제 / 업그레이드 / 사용 / 내역 / 등록 취소 */
+function PackageCard({ pkg, uses, upgrades, upgradeOpt, first, ctx }: {
+  pkg: TrialPackageRow; uses: TrialUseRow[]; upgrades: TrialUpgradeRow[]; upgradeOpt: ReturnType<typeof trialUpgradeOption>; first: boolean; ctx: Ctx
+}) {
   const { busy, post, payFields, payBody, inp, chip } = ctx
   const k = (key: string) => `${pkg.id}-${key}`
   // 미결제 첫체험권 결제
@@ -209,12 +214,31 @@ function PackageCard({ pkg, uses, first, ctx }: { pkg: TrialPackageRow; uses: Tr
   const [priceEdit, setPriceEdit] = useState<{ value: string; method: Method | null } | null>(null)
   const [special, setSpecial] = useState<{ care: string; memo: string } | null>(null)
   const [showUses, setShowUses] = useState(false)
+  // 업그레이드 (예: 2회 → 4회) — 결제된 패키지면 차액 결제 입력
+  const [upForm, setUpForm] = useState<PayInput | null>(null)
 
   const label = trialCodeLabel(pkg.package_code)
   const st = trialStatus(pkg, kstToday())
   const activeUses = uses.filter(u => u.status === 'used')
   const expiredNote = st.expired ? '만료된 패키지입니다. 그래도 ' : ''
   const unpaid = isTrialUnpaid(pkg)
+  const paidUpgrade = upgrades.some(u => u.payment_id)
+
+  const handleUpgrade = async () => {
+    if (!upgradeOpt || !upForm) return
+    const msg = upgradeOpt.unpaid
+      ? `${label} → ${upgradeOpt.label}로 바꿀까요? 금액은 ${fmtPrice(upgradeOpt.price)}(미결제)이 됩니다.`
+      : `${label} → ${upgradeOpt.label}로 업그레이드하고 차액 ${fmtPrice(upgradeOpt.due)}을 오늘 결제할까요?`
+    if (!confirm(`${msg}
+사용 기록은 그대로, 유효기간은 오늘부터 ${TRIAL_PACKAGES[upgradeOpt.to].months}개월입니다.`)) return
+    const ok = await post(k('upgrade'), `/api/trial/${pkg.id}/upgrade`, { to: upgradeOpt.to, ...(upgradeOpt.due > 0 ? payBody(upForm, upgradeOpt.due) : {}) })
+    if (ok) setUpForm(null)
+  }
+
+  const cancelUpgrade = (u: TrialUpgradeRow) => {
+    if (!confirm(`${trialCodeLabel(u.to_code)} 업그레이드를 취소하고 ${trialCodeLabel(u.from_code)}로 되돌릴까요?${u.payment_id ? ' 차액 결제도 함께 취소됩니다.' : ''}`)) return
+    post(`upgrade-${u.id}`, `/api/trial/upgrades/${u.id}/cancel`)
+  }
 
   const handlePay = async () => {
     if (!payForm) return
@@ -275,9 +299,13 @@ function PackageCard({ pkg, uses, first, ctx }: { pkg: TrialPackageRow; uses: Tr
       <div className="flex items-baseline justify-between mt-1">
         <p className="font-serif text-xl font-extrabold text-brand-700">
           {label}
-          <button type="button" onClick={() => setPriceEdit(p => p ? null : { value: String(pkg.price), method: null })} className="ml-2 font-sans text-xs font-600 text-gray-500 underline decoration-dotted">
-            {fmtPrice(pkg.price)} ✎
-          </button>
+          {paidUpgrade ? (
+            <span className="ml-2 font-sans text-xs font-600 text-gray-500">{fmtPrice(pkg.price)}</span>
+          ) : (
+            <button type="button" onClick={() => setPriceEdit(p => p ? null : { value: String(pkg.price), method: null })} className="ml-2 font-sans text-xs font-600 text-gray-500 underline decoration-dotted">
+              {fmtPrice(pkg.price)} ✎
+            </button>
+          )}
         </p>
         <p className={`text-[11px] ${st.expired ? 'text-red-400' : 'text-gray-400'}`}>
           ~{pkg.expires_on.replaceAll('-', '.')} {st.expired ? `(${-st.daysLeft}일 지남)` : `(D-${st.daysLeft})`}
@@ -296,6 +324,41 @@ function PackageCard({ pkg, uses, first, ctx }: { pkg: TrialPackageRow; uses: Tr
             <button onClick={() => setPayForm(null)} disabled={busy !== null} className="flex-1 py-2 rounded-lg text-xs text-gray-500 bg-white border border-gray-200">닫기</button>
             <button onClick={handlePay} disabled={busy !== null} className="flex-[2] py-2 rounded-lg text-xs font-700 text-white disabled:opacity-40" style={{ background: '#bc7659' }}>
               {busy === k('pay') ? '처리 중...' : `${fmtPrice(pkg.price)} 결제`}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {upgrades.map((u, i) => (
+        <p key={u.id} className="mt-1 flex items-center gap-2 text-[11px] text-gray-500">
+          <span className="flex-1">
+            {fmtDate(u.created_at)} {trialCodeLabel(u.from_code)} → {trialCodeLabel(u.to_code)} 업그레이드
+            {u.payment_id ? ` · 차액 ${fmtPrice(u.to_price - u.from_price)}` : ''}
+          </span>
+          {i === 0 && (
+            <button onClick={() => cancelUpgrade(u)} disabled={busy !== null} className="shrink-0 text-[10px] text-gray-400 border border-gray-200 rounded px-1.5">
+              {busy === `upgrade-${u.id}` ? '...' : '취소'}
+            </button>
+          )}
+        </p>
+      ))}
+
+      {upgradeOpt && !upForm && (
+        <button onClick={() => setUpForm({ usePrepaid: false, method: 'card' })} disabled={busy !== null}
+          className="w-full mt-2 py-2 rounded-lg text-xs font-700 text-brand-600 bg-brand-50 border border-brand-100 disabled:opacity-40">
+          {upgradeOpt.label}로 업그레이드 · {upgradeOpt.unpaid ? `${fmtPrice(upgradeOpt.price)} (미결제)` : `차액 +${fmtPrice(upgradeOpt.due)}`}
+        </button>
+      )}
+      {upgradeOpt && upForm && (
+        <div className="mt-2 space-y-1.5 rounded-xl bg-brand-50/60 p-2">
+          <p className="text-[11px] text-gray-500">
+            {label} → {upgradeOpt.label} (베이직 {TRIAL_PACKAGES[upgradeOpt.to].basic} + 스페셜 {TRIAL_PACKAGES[upgradeOpt.to].special}) · 사용 기록은 그대로, 유효기간은 오늘부터 {TRIAL_PACKAGES[upgradeOpt.to].months}개월
+          </p>
+          {upgradeOpt.due > 0 ? payFields(upForm, setUpForm, upgradeOpt.due) : <p className="text-[11px] text-gray-500">아직 결제 전이라 금액만 {fmtPrice(upgradeOpt.price)}으로 바뀌어요.</p>}
+          <div className="flex gap-1.5">
+            <button onClick={() => setUpForm(null)} disabled={busy !== null} className="flex-1 py-2 rounded-lg text-xs text-gray-500 bg-white border border-gray-200">닫기</button>
+            <button onClick={handleUpgrade} disabled={busy !== null} className="flex-[2] py-2 rounded-lg text-xs font-700 text-white disabled:opacity-40" style={{ background: '#bc7659' }}>
+              {busy === k('upgrade') ? '처리 중...' : upgradeOpt.due > 0 ? `차액 ${fmtPrice(upgradeOpt.due)} 결제하고 업그레이드` : '업그레이드'}
             </button>
           </div>
         </div>
@@ -379,7 +442,7 @@ function PackageCard({ pkg, uses, first, ctx }: { pkg: TrialPackageRow; uses: Tr
         </div>
       )}
 
-      {!unpaid && pkg.payment_id && pkg.price > 0 && (
+      {!unpaid && !paidUpgrade && pkg.payment_id && pkg.price > 0 && (
         <button onClick={handleUnpay} disabled={busy !== null} className="w-full mt-2 text-[11px] text-gray-400 hover:text-red-400">
           {busy === k('unpay') ? '...' : '결제 취소 (미결제로 되돌리기)'}
         </button>

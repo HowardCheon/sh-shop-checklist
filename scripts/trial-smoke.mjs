@@ -21,7 +21,7 @@ try {
 
   r = await call('POST', `/api/customers/${cid}/trial`, { code: 'trial4', use_prepaid: false, other_method: 'card' })
   const pkg = r.body?.package
-  check('4회 카드 등록: 219,000원 결제 + 베이직1/스페셜3', r.status === 200 && r.body.payment.total_amount === 219000 && r.body.payment.other_method === 'card' && pkg.basic_total === 1 && pkg.special_total === 3, r)
+  check('4회 카드 등록: 249,000원 결제 + 베이직1/스페셜3', r.status === 200 && r.body.payment.total_amount === 249000 && r.body.payment.other_method === 'card' && pkg.basic_total === 1 && pkg.special_total === 3, r)
   r = await call('POST', `/api/customers/${cid}/trial`, { code: 'trial4', other_method: 'cash' })
   check('같은 종류 중복 등록 → 409', r.status === 409, r)
 
@@ -62,7 +62,7 @@ try {
   await call('POST', `/api/customers/${cid}/use`, { amount: 400000, memo: '잔액 줄이기' })
   r = await call('POST', `/api/customers/${cid}/trial`, { code: 'trial4', use_prepaid: true, other_method: 'card' })
   const pkg2 = r.body?.package
-  check('재등록 허용 + 선불 10만 + 카드 119,000', r.status === 200 && r.body.payment.prepaid_cash_used === 100000 && r.body.payment.other_amount === 119000, r)
+  check('재등록 허용 + 선불 10만 + 카드 149,000', r.status === 200 && r.body.payment.prepaid_cash_used === 100000 && r.body.payment.other_amount === 149000, r)
   r = await call('POST', `/api/trial/${pkg2.id}/cancel`)
   const bal = (await call('GET', `/api/customers/${cid}/ledger`)).body.balance
   check('등록 취소 → 선불 10만 복원', r.status === 200 && bal.prepaid_cash === 100000, [r, bal])

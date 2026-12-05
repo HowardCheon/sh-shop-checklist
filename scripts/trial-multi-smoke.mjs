@@ -44,7 +44,7 @@ try {
   })
   const pays = await paidOf(A.id)
   check('완료 200 · 첫체험 결제 2건', r.status === 200 && r.body.trial_payments?.length === 2, r)
-  check('결제: 99,000 + 219,000 (예약 미연결) + 시술 0원', pays.length === 3 && pays.filter(p => p.reservation_id === null).map(p => p.total_amount).sort().join() === '219000,99000', pays)
+  check('결제: 109,000 + 249,000 (예약 미연결) + 시술 0원', pays.length === 3 && pays.filter(p => p.reservation_id === null).map(p => p.total_amount).sort().join() === '109000,249000', pays)
   const pk = await sql(`select package_code, special_used, payment_id from sh_shop_trial_packages where customer_id = ${A.id} order by package_code`)
   check('4회권에서 스페셜 1회 차감 · 둘 다 결제 연결', pk[0].special_used === 0 && pk[1].special_used === 1 && pk.every(p => p.payment_id), pk)
 
@@ -52,7 +52,7 @@ try {
   const B = await newCustomer('다중체험B', '010-9999-0092')
   await call('POST', `/api/customers/${B.id}/trial`, { code: 'trial2', other_method: 'card' })
   r = await call('POST', `/api/customers/${B.id}/trial`, { codes: ['trial4'], other_method: 'cash' })
-  check('기존 2회권 + 4회권 추가 등록', r.status === 200 && r.body.package.package_code === 'trial4' && r.body.payment?.total_amount === 219000, r)
+  check('기존 2회권 + 4회권 추가 등록', r.status === 200 && r.body.package.package_code === 'trial4' && r.body.payment?.total_amount === 249000, r)
 
   // 6. 여러 개 등록 중 하나가 중복이면 전체 롤백
   const C = await newCustomer('다중체험C', '010-9999-0093')

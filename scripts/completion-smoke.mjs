@@ -87,7 +87,7 @@ try {
   await call('POST', `/api/customers/${cid2}/charge`, { custom: true, amount: 100000 })
   r = await call('POST', `/api/customers/${cid2}/trial`, { code: 'trial4', use_prepaid: true, other_method: 'card' })
   const pkg2 = r.body?.package
-  check('선불 100,000 + 카드 119,000 등록', r.status === 200 && r.body.payment.prepaid_cash_used === 100000 && r.body.payment.other_amount === 119000, r)
+  check('선불 100,000 + 카드 149,000 등록', r.status === 200 && r.body.payment.prepaid_cash_used === 100000 && r.body.payment.other_amount === 149000, r)
   r = await call('PATCH', `/api/trial/${pkg2.id}`, { price: 90000 })
   check('선불 결제액보다 낮추기 → 409', r.status === 409, r)
 
@@ -100,7 +100,7 @@ try {
   r = await call('PATCH', `/api/trial/${pkg3.id}`, { price: 120000 })
   check('선불 전액 건 금액 올림 + 결제수단 없음 → 400', r.status === 400, r)
   r = await call('PATCH', `/api/trial/${pkg3.id}`, { price: 120000, other_method: 'cash' })
-  check('결제수단 지정하면 올림 → 기타 21,000 현금', r.status === 200 && r.body.payment.other_amount === 21000 && r.body.payment.other_method === 'cash', r)
+  check('결제수단 지정하면 올림 → 기타 11,000 현금', r.status === 200 && r.body.payment.other_amount === 11000 && r.body.payment.other_method === 'cash', r)
 
   // 10. 정리 항목 (리뷰 보류분)
   // 결제가 이미 취소됐는데 예약·첫체험 복원이 안 된 상태 → 결제 취소 재시도로 복구

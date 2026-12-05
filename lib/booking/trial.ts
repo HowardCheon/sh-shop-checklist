@@ -41,6 +41,18 @@ export interface TrialUseRow {
   cancelled_at: string | null
 }
 
+export interface TrialUpgradeRow {
+  id: number
+  package_id: number
+  from_code: string
+  to_code: string
+  from_price: number
+  to_price: number
+  payment_id: number | null
+  status: 'active' | 'cancelled'
+  created_at: string
+}
+
 export function trialPackage(code: unknown) {
   if (typeof code !== 'string' || !Object.hasOwn(TRIAL_PACKAGES, code)) {
     throw new BookingError('INVALID_INPUT', '첫체험 패키지 종류가 올바르지 않습니다.')
@@ -100,12 +112,52 @@ export function trialBadge(
 
 const CARE_KEYWORDS: [string, string][] = [['플라즈마', '플라즈마'], ['로즈', '로즈 해독'], ['상체', '상체'], ['하체', '하체']]
 
-/** 예약 시술명으로 첫체험 차감 기본 선택 추정 */
+/** 첫체험 상품 예약인지 (상품명에 '첫체험') */
+export const isTrialProduct = (productName: string | null) => !!productName?.includes('첫체험')
+
+/** 예약 시술명으로 첫체험 차감 기본 선택 추정 — 첫체험 상품은 베이직 */
 export function defaultTrialChoice(productName: string | null): { kind: 'basic' } | { kind: 'special'; care: string } | null {
   if (!productName) return null
   if (productName.includes('베이직')) return { kind: 'basic' }
   const hit = CARE_KEYWORDS.find(([k]) => productName.includes(k))
-  return hit ? { kind: 'special', care: hit[1] } : null
+  if (hit) return { kind: 'special', care: hit[1] }
+  return isTrialProduct(productName) ? { kind: 'basic' } : null
+}
+
+/** 업그레이드 경로 (하위 → 상위) */
+export const TRIAL_UPGRADES: Partial<Record<TrialCode, TrialCode>> = { trial2: 'trial4' }
+
+type UpgradePkg = Pick<TrialPackageRow, 'id' | 'package_code' | 'price' | 'payment_id'>
+
+/** 패키지 업그레이드 안내 — 상위 종류를 이미 갖고 있으면 null.
+    due: 지금 받을 차액(결제된 패키지만, 새 금액 - 현재 금액). 미결제 패키지는 금액만 바뀌고 나중에 전체 결제 */
+export function trialUpgradeOption(pkg: UpgradePkg, ownedCodes: Iterable<string>) {
+  const to = Object.hasOwn(TRIAL_UPGRADES, pkg.package_code) ? TRIAL_UPGRADES[pkg.package_code as TrialCode] : undefined
+  if (!to || [...ownedCodes].includes(to)) return null
+  const def = TRIAL_PACKAGES[to]
+  const unpaid = isTrialUnpaid(pkg)
+  return { to, label: def.label, price: def.price, due: unpaid ? 0 : Math.max(def.price - pkg.price, 0), unpaid }
+}
+
+/** 완료 팝업 미리보기 — 이번에 등록·업그레이드할 것을 반영한 패키지 목록 (새 패키지 id 는 음수) */
+export function plannedTrialPackages<T extends StatusPkg & Pick<TrialPackageRow, 'id' | 'package_code' | 'price' | 'payment_id'>>(
+  pkgs: T[], plan: { register: TrialCode[]; upgrade: { package_id: number; to: TrialCode } | null }, today: string,
+): (StatusPkg & Pick<TrialPackageRow, 'id' | 'package_code' | 'price' | 'payment_id'>)[] {
+  const addMonths = (months: number) => { // DB(make_interval)처럼 말일 넘으면 그 달 말일
+    const [y, m, d] = today.split('-').map(Number)
+    const last = new Date(Date.UTC(y, m - 1 + months + 1, 0)).getUTCDate()
+    return new Date(Date.UTC(y, m - 1 + months, Math.min(d, last))).toISOString().slice(0, 10)
+  }
+  const cur = pkgs.map(p => {
+    if (plan.upgrade?.package_id !== p.id) return p
+    const def = TRIAL_PACKAGES[plan.upgrade.to]
+    return { ...p, package_code: plan.upgrade.to, basic_total: def.basic, special_total: def.special, expires_on: addMonths(def.months) }
+  })
+  const added = plan.register.map((code, i) => {
+    const def = TRIAL_PACKAGES[code]
+    return { id: -(i + 1), package_code: code, price: def.price, payment_id: -1, basic_total: def.basic, special_total: def.special, basic_used: 0, special_used: 0, expires_on: addMonths(def.months) }
+  })
+  return [...cur, ...added]
 }
 
 type StatusPkg = Pick<TrialPackageRow, 'basic_total' | 'special_total' | 'basic_used' | 'special_used' | 'expires_on'>

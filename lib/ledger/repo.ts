@@ -1,6 +1,7 @@
 /* 샵 가계부 조회 — 직접 입력 내역 + 자동 매출(관리자 앱 결제·선불·첫체험) + 선불 원장 */
 import { supabase } from '@/lib/supabase'
 import { kstToIso, isoToKst } from '@/lib/booking/time'
+import { trialPaymentMap } from '@/lib/trial'
 import type { AutoRow, EntryRow, Io, Method, PrepaidRow } from './summary'
 
 /** 이 날(KST)부터 관리자 앱 기록으로 매출 자동 계산 — 그 이전은 수기 매출 */
@@ -55,11 +56,7 @@ export async function loadMonth(month: string) {
 
   // 첫체험 결제 구분
   const payIds = (payments.data ?? []).map(p => p.id)
-  const trialPayIds = new Set<number>()
-  if (payIds.length) {
-    const { data } = await supabase.from('sh_shop_trial_packages').select('payment_id').in('payment_id', payIds)
-    for (const t of data ?? []) if (t.payment_id) trialPayIds.add(t.payment_id)
-  }
+  const trialPayIds = new Set((await trialPaymentMap(payIds)).keys()) // 패키지 결제 + 업그레이드 차액 결제
 
   type Named = { id: number; name: string } | null
   const one = <T,>(v: T | T[] | null): T | null => (Array.isArray(v) ? v[0] ?? null : v)

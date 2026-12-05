@@ -1,7 +1,7 @@
 /* 첫체험 패키지 — 등록·사용·취소는 DB 함수(트랜잭션 + 행 잠금), 고객 이력 기록 */
 import { supabase } from '@/lib/supabase'
 import { recordCustomerHistory } from '@/lib/booking/admin'
-import { TRIAL_PACKAGES, kstToday, pickTrialPackage, trialBadgeMany, trialCodes, trialCodeLabel, type TrialCode, type TrialKind, type TrialPackageRow, type TrialUseRow } from '@/lib/booking/trial'
+import { TRIAL_PACKAGES, TRIAL_UPGRADES, kstToday, pickTrialPackage, trialBadgeMany, trialCodes, trialCodeLabel, type TrialCode, type TrialKind, type TrialPackageRow, type TrialUpgradeRow, type TrialUseRow } from '@/lib/booking/trial'
 import { PaymentError, describePayment, rpc, type Payment, type PaymentMethod } from '@/lib/payments'
 
 const pkgLabel = (p: TrialPackageRow) => trialCodeLabel(p.package_code)
@@ -98,6 +98,57 @@ export async function cancelTrial(packageId: number) {
 }
 
 export const trialUseLabel = useLabel
+
+
+/** 업그레이드 (예: 2회 → 4회) — 결제된 패키지면 차액(price - 현재 금액)을 지금 결제, 미결제면 금액만 바뀜.
+    price 생략 시 상위 패키지 정가 */
+export async function upgradeTrial(packageId: number, to: unknown, usePrepaid: boolean, otherMethod: PaymentMethod | null, price?: number) {
+  const { data: cur } = await supabase.from('sh_shop_trial_packages').select('package_code').eq('id', packageId).maybeSingle()
+  if (!cur) throw new PaymentError(404, '첫체험 패키지를 찾을 수 없습니다', 'PACKAGE_NOT_FOUND')
+  const target = Object.hasOwn(TRIAL_UPGRADES, cur.package_code) ? TRIAL_UPGRADES[cur.package_code as TrialCode] : undefined
+  if (!target || to !== target) throw new PaymentError(400, '업그레이드할 수 없는 첫체험권입니다', 'INVALID_UPGRADE')
+  const def = TRIAL_PACKAGES[target]
+  const from = trialCodeLabel(cur.package_code)
+  const result = await rpc<{ package: TrialPackageRow; upgrade: TrialUpgradeRow; payment: Payment | null }>('sh_shop_trial_upgrade', {
+    p_package_id: packageId, p_to_code: target, p_basic: def.basic, p_special: def.special, p_months: def.months,
+    p_price: price ?? def.price, p_use_prepaid: usePrepaid, p_other_method: otherMethod, p_memo: `${from} → ${def.label} 업그레이드`,
+  })
+  await recordCustomerHistory(result.package.customer_id, {
+    action: 'trial_upgraded',
+    description: `${from} → ${def.label} 업그레이드 · ${result.payment ? `차액 ${describePayment(result.payment)}` : `${result.package.price.toLocaleString()}원 미결제`} · ${result.package.expires_on}까지 (${remain(result.package)})`,
+    new_value: result,
+  })
+  return result
+}
+
+/** 업그레이드 취소 — 이전 구성·금액·유효기간으로 되돌리고 차액 결제 취소 */
+export async function cancelTrialUpgrade(upgradeId: number) {
+  const result = await rpc<{ package: TrialPackageRow; upgrade: TrialUpgradeRow; payment: Payment | null }>('sh_shop_trial_upgrade_cancel', { p_upgrade_id: upgradeId })
+  await recordCustomerHistory(result.package.customer_id, {
+    action: 'trial_upgrade_cancelled',
+    description: `${trialCodeLabel(result.upgrade.to_code)} 업그레이드 취소 → ${pkgLabel(result.package)}${result.payment ? ` — 차액 결제 취소 ${describePayment(result.payment)}` : ''}`,
+    old_value: result,
+  })
+  return result
+}
+
+/** 결제 id 중 첫체험 결제(패키지 결제 + 업그레이드 차액 결제) → 패키지 id. activeOnly: 유효 패키지·업그레이드만 */
+export async function trialPaymentMap(paymentIds: number[], activeOnly = false) {
+  const map = new Map<number, number>()
+  if (paymentIds.length === 0) return map
+  let pq = supabase.from('sh_shop_trial_packages').select('id, payment_id').in('payment_id', paymentIds)
+  let uq = supabase.from('sh_shop_trial_upgrades').select('package_id, payment_id, package:sh_shop_trial_packages(status)').in('payment_id', paymentIds)
+  if (activeOnly) { pq = pq.eq('status', 'active'); uq = uq.eq('status', 'active') }
+  const [p, u] = await Promise.all([pq, uq])
+  if (p.error) throw p.error
+  if (u.error) throw u.error
+  for (const r of p.data ?? []) if (r.payment_id) map.set(r.payment_id, r.id)
+  for (const r of u.data ?? []) {
+    const pkg = (Array.isArray(r.package) ? r.package[0] : r.package) as { status: string } | null
+    if (r.payment_id && (!activeOnly || pkg?.status === 'active')) map.set(r.payment_id, r.package_id)
+  }
+  return map
+}
 
 /** 예약에 연결된 첫체험 사용을 모두 취소 (완료 예약 취소·복원, 결제 취소 시) — 취소 건수 */
 export async function cancelReservationTrialUses(reservationId: number) {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { allocateTrialUses, defaultTrialChoice, isTrialUnpaid, kstToday, pickTrialPackage, trialBadge, trialBadgeMany, trialCodeLabel, trialCodes, trialPackage, trialStatus, trialStatusMany, validateUse } from '../trial'
+import { allocateTrialUses, defaultTrialChoice, isTrialProduct, plannedTrialPackages, trialUpgradeOption, isTrialUnpaid, kstToday, pickTrialPackage, trialBadge, trialBadgeMany, trialCodeLabel, trialCodes, trialPackage, trialStatus, trialStatusMany, validateUse } from '../trial'
 
 const pkg = { basic_total: 1, special_total: 3, basic_used: 0, special_used: 1, expires_on: '2026-11-06' }
 
@@ -125,5 +125,43 @@ describe('defaultTrialChoice', () => {
     expect(defaultTrialChoice('하체관리')).toEqual({ kind: 'special', care: '하체' })
     expect(defaultTrialChoice('전신관리')).toBeNull()
     expect(defaultTrialChoice(null)).toBeNull()
+  })
+})
+
+describe('첫체험 상품', () => {
+  it('첫체험 상품은 베이직 차감 기본', () => {
+    expect(isTrialProduct('첫체험(스톤 등 근막 순환케어)')).toBe(true)
+    expect(isTrialProduct('하체관리')).toBe(false)
+    expect(defaultTrialChoice('첫체험(스톤 등 근막 순환케어)')).toEqual({ kind: 'basic' })
+    expect(defaultTrialChoice('첫체험(베이직)')).toEqual({ kind: 'basic' })
+  })
+})
+
+describe('trialUpgradeOption', () => {
+  const t2 = { id: 1, package_code: 'trial2', price: 109000, payment_id: 10 }
+  it('결제된 2회권 → 4회권 차액', () => {
+    expect(trialUpgradeOption(t2, ['trial2'])).toMatchObject({ to: 'trial4', price: 249000, due: 140000, unpaid: false })
+  })
+  it('할인가로 산 2회권이면 차액도 그만큼', () => {
+    expect(trialUpgradeOption({ ...t2, price: 99000 }, ['trial2'])?.due).toBe(150000)
+  })
+  it('미결제 2회권 → 지금 받을 차액 없음', () => {
+    expect(trialUpgradeOption({ ...t2, payment_id: null }, ['trial2'])).toMatchObject({ due: 0, unpaid: true })
+  })
+  it('4회권이 이미 있거나 최상위면 null', () => {
+    expect(trialUpgradeOption(t2, ['trial2', 'trial4'])).toBeNull()
+    expect(trialUpgradeOption({ ...t2, package_code: 'trial4' }, ['trial4'])).toBeNull()
+  })
+})
+
+describe('plannedTrialPackages', () => {
+  const t2 = { id: 7, package_code: 'trial2', price: 109000, payment_id: 1, basic_total: 1, special_total: 1, basic_used: 1, special_used: 0, expires_on: '2027-01-02' }
+  it('업그레이드 반영 — 사용 기록 유지, 유효기간 오늘 기준', () => {
+    const [p] = plannedTrialPackages([t2], { register: [], upgrade: { package_id: 7, to: 'trial4' } }, '2026-12-05')
+    expect(p).toMatchObject({ id: 7, package_code: 'trial4', basic_total: 1, special_total: 3, basic_used: 1, expires_on: '2027-03-05' })
+  })
+  it('새 등록은 음수 id', () => {
+    const r = plannedTrialPackages([], { register: ['trial2'], upgrade: null }, '2027-01-31')
+    expect(r).toEqual([expect.objectContaining({ id: -1, package_code: 'trial2', basic_total: 1, special_total: 1, expires_on: '2027-02-28' })])
   })
 })

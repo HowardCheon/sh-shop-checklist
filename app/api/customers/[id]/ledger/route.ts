@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabase } from '@/lib/supabase'
+import { trialPaymentMap } from '@/lib/trial'
 
 /* 선불 잔액 + 원장 + 결제 내역 + 고객 이력 */
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -15,11 +16,12 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
   }
   // 유효 첫체험권 결제 표시 — 이 결제는 일반 취소가 막혀 있고 미결제로 되돌려야 함
   const payIds = payments.data.map(p => p.id)
-  const trials = payIds.length
-    ? await supabase.from('sh_shop_trial_packages').select('id, payment_id').eq('status', 'active').in('payment_id', payIds)
-    : { data: [], error: null }
-  if (trials.error) return NextResponse.json({ error: '조회 실패' }, { status: 500 })
-  const trialByPayment = new Map(trials.data.map(t => [t.payment_id, t.id]))
+  let trialByPayment: Map<number, number>
+  try {
+    trialByPayment = await trialPaymentMap(payIds, true) // 패키지 결제 + 업그레이드 차액 결제
+  } catch {
+    return NextResponse.json({ error: '조회 실패' }, { status: 500 })
+  }
   return NextResponse.json({
     balance: customer.data,
     ledger: ledger.data,

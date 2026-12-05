@@ -6,7 +6,7 @@ import { registerTrials } from '@/lib/trial'
 
 const METHODS: PaymentMethod[] = ['card', 'cash', 'transfer']
 
-/* 유효 첫체험 패키지들(종류별 1개, 만료일 순) + 사용 내역 + 선불 잔액(등록 결제 미리보기용) */
+/* 유효 첫체험 패키지들(종류별 1개, 만료일 순) + 사용 내역 + 유효 업그레이드 내역 + 선불 잔액(등록 결제 미리보기용) */
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   const [customer, pkgs] = await Promise.all([
@@ -16,12 +16,18 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
   if (customer.error || pkgs.error) return NextResponse.json({ error: '조회 실패' }, { status: 500 })
   if (!customer.data) return NextResponse.json({ error: '고객 없음' }, { status: 404 })
   let uses: unknown[] = []
+  let upgrades: unknown[] = []
   if (pkgs.data.length > 0) {
-    const { data, error } = await supabase.from('sh_shop_trial_uses').select('*').in('package_id', pkgs.data.map(p => p.id)).order('created_at', { ascending: false })
-    if (error) return NextResponse.json({ error: '조회 실패' }, { status: 500 })
-    uses = data
+    const ids = pkgs.data.map(p => p.id)
+    const [u, g] = await Promise.all([
+      supabase.from('sh_shop_trial_uses').select('*').in('package_id', ids).order('created_at', { ascending: false }),
+      supabase.from('sh_shop_trial_upgrades').select('*').in('package_id', ids).eq('status', 'active').order('id', { ascending: false }),
+    ])
+    if (u.error || g.error) return NextResponse.json({ error: '조회 실패' }, { status: 500 })
+    uses = u.data
+    upgrades = g.data
   }
-  return NextResponse.json({ packages: pkgs.data, uses, balance: customer.data })
+  return NextResponse.json({ packages: pkgs.data, uses, upgrades, balance: customer.data })
 }
 
 /* 첫체험 등록 — { code | codes[], pay_later?, use_prepaid, other_method?, price? } (구성은 서버 상수, codes 여러 개면 종류마다 별도 패키지, 가격 지정은 1종류일 때만)
